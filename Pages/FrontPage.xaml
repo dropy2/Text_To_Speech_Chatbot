@@ -1,136 +1,71 @@
-﻿<Page x:Class="WpfApp1.Pages.FrontPage"
+<Page x:Class="WpfApp1.Pages.FrontPage"
       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-      xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
-      xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-      xmlns:local="clr-namespace:WpfApp1.Pages"
-      mc:Ignorable="d" 
-      d:DesignHeight="450" d:DesignWidth="800"
       Title="FrontPage"
-      Background="White"
-      >
+      Style="{StaticResource PageStyle}"
+      Loaded="Page_Loaded">
 
-    <Grid ScrollViewer.VerticalScrollBarVisibility="Disabled" Grid.IsSharedSizeScope="True" UseLayoutRounding="True" RenderTransformOrigin="0,0">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="4*"/>
-            <ColumnDefinition Width="40*"/>
-            <ColumnDefinition Width="69*"/>
-            <ColumnDefinition Width="40*"/>
-            <ColumnDefinition Width="4*"/>
-        </Grid.ColumnDefinitions>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="24"/>
-            <RowDefinition Height="373"/>
-            <RowDefinition Height="29*"/>
-            <RowDefinition Height="24*"/>
-        </Grid.RowDefinitions>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="32,26" MaxWidth="980">
+            <TextBlock Text="Home" Style="{StaticResource H1}"/>
+            <TextBlock Text="Connect to your Twitch chat and the messages are read out loud as they arrive."
+                       Style="{StaticResource Hint}" Margin="0,4,0,22"/>
 
-        <StackPanel Grid.Column="2"
-                    Grid.Row="1"
-                    Orientation="Vertical">
-            <TextBlock
-                Text="Twitch Chat"
-                HorizontalAlignment="Center"
-                />
-            <Button  
-                x:Name="connectButtonTwitch" 
-                MaxHeight="50" 
-                MaxWidth="200" 
-                Click="OnClickConnectButton" 
-                Height="100"
-                VerticalAlignment="Center">
-                <Button.Resources>
-                    <Style TargetType="{x:Type Border}">
-                        <Setter Property="CornerRadius" Value="5"/>
-                    </Style>
-                </Button.Resources>
-            </Button>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
 
-<!--
-            <TextBlock
-                Text="Kick Chat"
-                HorizontalAlignment="Center"
-                />
-            <Button  
-                x:Name="connectButtonKick" 
-                MaxHeight="50" 
-                MaxWidth="200" 
-                Click="OnClickConnectButtonKick" 
-                Height="100">
-                <Button.Resources>
-                    <Style TargetType="{x:Type Border}">
-                        <Setter Property="CornerRadius" Value="5"/>
-                    </Style>
-                </Button.Resources>
-            </Button>
--->
-            
-            
+                <!-- Connection -->
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Twitch chat" Style="{StaticResource H2}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,22">
+                            <Ellipse x:Name="connectionIndicator" VerticalAlignment="Top" Margin="0,3,12,0" Style="{StaticResource Indicator}" Fill="{DynamicResource TextMuted}"/>
+                            <TextBlock x:Name="connectionStatusText" Text="Not connected" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap" MaxWidth="380"/>
+                        </StackPanel>
+                        <Button x:Name="connectButtonTwitch" Click="OnClickConnectButton" Height="46" FontSize="15" Content="Connect"/>
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,16,0,0"
+                                   Text="The bot name, OAuth key and channel are set on the Settings page."/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Playback -->
+                <Border Grid.Column="2" Style="{StaticResource Card}">
+                    <StackPanel>
+                        <TextBlock Text="Playback" Style="{StaticResource H2}"/>
+                        <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,12"
+                                   Text="The hotkeys work even when this window is in the background."/>
+
+                        <Grid Margin="0,6">
+                            <Ellipse x:Name="pauseIndicator" Style="{StaticResource Indicator}" HorizontalAlignment="Left"/>
+                            <TextBlock Text="Pause" Margin="24,0,0,0"/>
+                            <TextBlock x:Name="pauseKeyText" HorizontalAlignment="Right" Foreground="{DynamicResource TextMuted}"/>
+                        </Grid>
+                        <Grid Margin="0,6">
+                            <Ellipse x:Name="skipIndicator" Style="{StaticResource Indicator}" HorizontalAlignment="Left"/>
+                            <TextBlock Text="Skip" Margin="24,0,0,0"/>
+                            <TextBlock x:Name="skipKeyText" HorizontalAlignment="Right" Foreground="{DynamicResource TextMuted}"/>
+                        </Grid>
+                        <Grid Margin="0,6">
+                            <Ellipse x:Name="skipAllIndicator" Style="{StaticResource Indicator}" HorizontalAlignment="Left"/>
+                            <TextBlock Text="Skip all" Margin="24,0,0,0"/>
+                            <TextBlock x:Name="skipAllKeyText" HorizontalAlignment="Right" Foreground="{DynamicResource TextMuted}"/>
+                        </Grid>
+
+                        <Grid Margin="0,20,0,4">
+                            <TextBlock Text="Volume"/>
+                            <TextBlock HorizontalAlignment="Right" Foreground="{DynamicResource TextMuted}"
+                                       Text="{Binding Value, ElementName=volumeSlider, StringFormat={}{0:0}%}"/>
+                        </Grid>
+                        <Slider x:Name="volumeSlider" Maximum="100" SmallChange="1" LargeChange="5"
+                                ValueChanged="Slider_ValueChanged" Thumb.DragStarted="Slider_DragStarted"
+                                Thumb.DragCompleted="Slider_DragCompleted" Loaded="volumeSliderLoaded"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </StackPanel>
-
-        <Grid Grid.Row="1" Grid.Column="3">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="3*"/>
-                <RowDefinition Height="303*"/>
-                <RowDefinition Height="25*"/>
-                <RowDefinition Height="25*"/>
-                <RowDefinition Height="17*"/>
-            </Grid.RowDefinitions>
-
-            <Canvas Height="100" Width="100" HorizontalAlignment="Right" VerticalAlignment="Top" Grid.Row="1">
-
-                <!-- Draws a circle with a blue interior and a black outline. -->
-                <StackPanel Orientation="Vertical">
-                    <StackPanel Orientation="Horizontal">
-                        <Ellipse x:Name="pauseIndicator"
-            Width="25"
-            Height="25"
-            Fill="LightGreen"
-            Stroke="Black"
-            StrokeThickness="4"
-            Canvas.Left="0"
-            Canvas.Top="0" />
-                        <TextBlock Text="Pause" VerticalAlignment="Center" Margin="10 0 0 0"></TextBlock>
-                    </StackPanel>
-
-                    <!-- Draws a circle with a blue interior and a black outline. -->
-                    <StackPanel Orientation="Horizontal">
-
-                        <Ellipse x:Name="skipIndicator"
-            Width="25"
-            Height="25"
-            Fill="LightGreen"
-            Stroke="Black"
-            StrokeThickness="4"
-            Canvas.Left="0"
-            />
-                        <TextBlock Text="Skip" VerticalAlignment="Center" Margin="10 0 0 0"></TextBlock>
-                    </StackPanel>
-
-                    <!-- Draws a circle with a blue interior and a black outline. -->
-                    <StackPanel Orientation="Horizontal">
-                        <Ellipse x:Name="skipAllIndicator"
-            Width="25"
-            Height="25"
-            Fill="LightGreen"
-            Stroke="Black"
-            StrokeThickness="4"
-            Canvas.Left="0"
-            />
-                        <TextBlock Text="Skip All" VerticalAlignment="Center" Margin="10 0 0 0"></TextBlock>
-                    </StackPanel>
-                </StackPanel>
-            </Canvas>
-            <Slider Grid.Row="2" Grid.Column="0" x:Name="volumeSlider" TickFrequency="5" Maximum="100" ValueChanged="Slider_ValueChanged" Thumb.DragStarted="Slider_DragStarted" Thumb.DragCompleted="Slider_DragCompleted" TickPlacement="BottomRight" Loaded="volumeSliderLoaded"/>
-            <TextBlock Grid.Row="3" Grid.Column="0" Text="Volume" Foreground="Gray" />
-
-        </Grid>
-
-        <!-- Information Pannel For Debugging only-->
-        <TextBlock  x:Name="consoleDebugText" Grid.Column="0" Grid.Row="2" TextWrapping="Wrap" Text="" Foreground="Red" Margin="0,0,5,0"/>
-
-
-
-
-    </Grid>
+    </ScrollViewer>
 </Page>

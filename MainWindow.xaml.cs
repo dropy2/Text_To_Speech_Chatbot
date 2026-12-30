@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using TTSBot;
 using WpfApp1.Pages;
 
@@ -32,6 +33,8 @@ namespace WpfApp1
             tts = new TextToSpeech(settings_manager);
             tts.CloseRequested += () => Dispatcher.BeginInvoke(Close);
 
+            settings_manager.settings.theme = Themes.Apply(settings_manager.settings.theme);
+
             InitializeComponent();
 
             frontPage = new FrontPage(settings_manager, tts.twitch_bot);
@@ -51,8 +54,8 @@ namespace WpfApp1
         {
             Settings settings = settings_manager.settings;
 
-            if (e.KeyPressed == (Key)settings.skipKey) OnHotkey(() => frontPage.skipIndicator.Fill = Brushes.LightGreen);
-            if (e.KeyPressed == (Key)settings.skipAllKey) OnHotkey(() => frontPage.skipAllIndicator.Fill = Brushes.LightGreen);
+            if (e.KeyPressed == (Key)settings.skipKey) OnHotkey(() => SetColour(frontPage.skipIndicator, "Success"));
+            if (e.KeyPressed == (Key)settings.skipAllKey) OnHotkey(() => SetColour(frontPage.skipAllIndicator, "Success"));
         }
 
         private void _listener_OnKeyDown(object? sender, KeyPressedArgs e)
@@ -64,14 +67,14 @@ namespace WpfApp1
                 OnHotkey(() =>
                 {
                     bool? paused = tts.TogglePause();
-                    if (paused != null) frontPage.pauseIndicator.Fill = paused.Value ? Brushes.Red : Brushes.LightGreen;
+                    if (paused != null) SetColour(frontPage.pauseIndicator, paused.Value ? "Danger" : "Success");
                 });
             }
             if (e.KeyPressed == (Key)settings.skipKey)
             {
                 OnHotkey(() =>
                 {
-                    frontPage.skipIndicator.Fill = Brushes.Red;
+                    SetColour(frontPage.skipIndicator, "Danger");
                     tts.Skip();
                 });
             }
@@ -79,35 +82,47 @@ namespace WpfApp1
             {
                 OnHotkey(() =>
                 {
-                    frontPage.skipAllIndicator.Fill = Brushes.Red;
+                    SetColour(frontPage.skipAllIndicator, "Danger");
                     tts.SkipAll();
                 });
             }
         }
+
+        // A reference instead of the brush itself, so that it changes along when another theme is chosen.
+        private static void SetColour(Shape shape, string themeColour) => shape.SetResourceReference(Shape.FillProperty, themeColour);
 
         private void OnHotkey(Action action)
         {
             Dispatcher.BeginInvoke(() => Try(action));
         }
 
+        private void ShowPage(Page page, Border menuItem)
+        {
+            MainFrame.Content = page;
+            foreach (Border item in new[] { navHome, navCommands, navSettings, navAbout })
+            {
+                item.Tag = item == menuItem ? "active" : null;
+            }
+        }
+
         private void MouseDownOnCommandsText(object sender, MouseButtonEventArgs e)
         {
-            MainFrame.Content = commandsPage ??= new CommandsPage(tts.commands);
+            ShowPage(commandsPage ??= new CommandsPage(tts.commands), navCommands);
         }
 
         private void MouseDownOnTextToSpeechText(object sender, MouseButtonEventArgs e)
         {
-            MainFrame.Content = frontPage;
+            ShowPage(frontPage, navHome);
         }
 
         private void MouseDownOnSettingsText(object sender, MouseButtonEventArgs e)
         {
-            MainFrame.Content = settingsPage ??= new SettingsPage(settings_manager);
+            ShowPage(settingsPage ??= new SettingsPage(settings_manager), navSettings);
         }
 
         private void MouseDownOnAboutText(object sender, MouseButtonEventArgs e)
         {
-            MainFrame.Content = aboutPage ??= new AboutPage();
+            ShowPage(aboutPage ??= new AboutPage(), navAbout);
         }
 
         private void Window_Closing(object sender, CancelEventArgs e)
@@ -127,16 +142,6 @@ namespace WpfApp1
             {
                 Debug.WriteLine(ex);
             }
-        }
-
-        private void Menu_MouseEnter(object sender, MouseEventArgs e)
-        {
-            ((TextBlock)sender).Foreground = Brushes.Red;
-        }
-
-        private void Menu_MouseLeave(object sender, MouseEventArgs e)
-        {
-            ((TextBlock)sender).Foreground = Brushes.White;
         }
     }
 

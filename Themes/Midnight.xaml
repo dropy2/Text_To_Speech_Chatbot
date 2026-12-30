@@ -1,0 +1,31 @@
+<!-- Dark navy with a purple accent -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="NavBackground" Color="#0F0F2D"/>
+    <SolidColorBrush x:Key="NavBorder" Color="#24244A"/>
+    <SolidColorBrush x:Key="NavTitle" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="NavText" Color="#A9A9C8"/>
+    <SolidColorBrush x:Key="NavHover" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="NavActiveText" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="NavActiveBackground" Color="#2A2A55"/>
+    <SolidColorBrush x:Key="PageBackground" Color="#141432"/>
+    <SolidColorBrush x:Key="CardBackground" Color="#1C1C40"/>
+    <SolidColorBrush x:Key="CardBorder" Color="#2C2C58"/>
+    <SolidColorBrush x:Key="Text" Color="#ECECF8"/>
+    <SolidColorBrush x:Key="TextMuted" Color="#9C9CC0"/>
+    <SolidColorBrush x:Key="Accent" Color="#8B5CF6"/>
+    <SolidColorBrush x:Key="AccentText" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Danger" Color="#F0506E"/>
+    <SolidColorBrush x:Key="Success" Color="#34D399"/>
+    <SolidColorBrush x:Key="InputBackground" Color="#14142F"/>
+    <SolidColorBrush x:Key="InputBorder" Color="#36366A"/>
+    <SolidColorBrush x:Key="InputText" Color="#ECECF8"/>
+    <SolidColorBrush x:Key="RowAlt" Color="#202048"/>
+    <SolidColorBrush x:Key="Track" Color="#34345F"/>
+    <SolidColorBrush x:Key="Highlight" Color="#2E2E5C"/>
+    <CornerRadius x:Key="CardRadius">12</CornerRadius>
+    <CornerRadius x:Key="ControlRadius">8</CornerRadius>
+    <FontFamily x:Key="UiFont">Segoe UI</FontFamily>
+    <FontFamily x:Key="HeadingFont">Segoe UI</FontFamily>
+    <FontFamily x:Key="TitleFont">pack://application:,,,/Fonts/#Dosis</FontFamily>
+</ResourceDictionary>

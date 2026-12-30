@@ -3,6 +3,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Shapes;
 using TTSBot;
 
 namespace WpfApp1.Pages
@@ -24,8 +26,15 @@ namespace WpfApp1.Pages
             this.twitchBot = twitchBot;
 
             InitializeComponent();
+        }
 
-            connectButtonTwitch.Content = "Connect";
+        // Also runs when coming back from the Settings page, where the keys may have been changed.
+        private void Page_Loaded(object sender, RoutedEventArgs e)
+        {
+            Settings settings = settingsManager.settings;
+            pauseKeyText.Text = ((Key)settings.pauseKey).ToString();
+            skipKeyText.Text = ((Key)settings.skipKey).ToString();
+            skipAllKeyText.Text = ((Key)settings.skipAllKey).ToString();
         }
 
         private void Slider_DragCompleted(object sender, DragCompletedEventArgs e)
@@ -58,20 +67,33 @@ namespace WpfApp1.Pages
             // Another click while it is still busy with the previous one does nothing.
             if (isConnecting) return;
             isConnecting = true;
+            connectButtonTwitch.IsEnabled = false;
 
             // Both can take seconds. On another thread, so that the window keeps responding.
             if (twitchBot.IsConnected)
             {
+                ShowStatus("Disconnecting…", "TextMuted");
                 await Task.Run(() => twitchBot.Disconnect("Disconnecting TTS TwitchBot."));
-                connectButtonTwitch.Content = "Connect";
+                ShowStatus("Not connected", "TextMuted");
             }
             else
             {
+                string channel = settingsManager.settings.defaultJoinChannel;
+                ShowStatus($"Connecting to {channel}…", "TextMuted");
                 bool success = await Task.Run(twitchBot.Connect);
-                connectButtonTwitch.Content = success ? "Disconnect" : "Connect";
+                if (success) ShowStatus($"Connected to {channel}", "Success");
+                else ShowStatus("Could not connect. Check the internet connection and the Settings page.", "Danger");
             }
 
+            connectButtonTwitch.Content = twitchBot.IsConnected ? "Disconnect" : "Connect";
+            connectButtonTwitch.IsEnabled = true;
             isConnecting = false;
+        }
+
+        private void ShowStatus(string text, string colour)
+        {
+            connectionStatusText.Text = text;
+            connectionIndicator.SetResourceReference(Shape.FillProperty, colour);
         }
 
         private void volumeSliderLoaded(object sender, RoutedEventArgs e)

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -45,6 +46,9 @@ namespace WpfApp1.Pages
                 checkbox.Click += OnCheckBoxSettingsChanged;
             }
 
+            foreach (var (_, name) in Themes.All) themeComboBox.Items.Add(name);
+            themeComboBox.SelectedIndex = Themes.All.ToList().FindIndex(theme => theme.file == Settings.theme);
+
             // initialize all the hotkeys to the saved values.
             pauseKeyTextBox.Text = ((Key)Settings.pauseKey).ToString();
             skipKeyTextBox.Text = ((Key)Settings.skipKey).ToString();
@@ -81,22 +85,39 @@ namespace WpfApp1.Pages
 
         private void PauseKeySelectionKeyDown(object sender, KeyEventArgs e)
         {
-            pauseKeyTextBox.Text = e.Key.ToString();
-            Settings.pauseKey = (int)e.Key;
-            settingsManager.Save();
+            Settings.pauseKey = (int)ChooseKey(pauseKeyTextBox, e);
         }
 
         private void SkipKeySelectionKeyDown(object sender, KeyEventArgs e)
         {
-            skipKeyTextBox.Text = e.Key.ToString();
-            Settings.skipKey = (int)e.Key;
-            settingsManager.Save();
+            Settings.skipKey = (int)ChooseKey(skipKeyTextBox, e);
         }
 
         private void SkipAllKeySelectionKeyDown(object sender, KeyEventArgs e)
         {
-            skipAllKeyTextBox.Text = e.Key.ToString();
-            Settings.skipAllKey = (int)e.Key;
+            Settings.skipAllKey = (int)ChooseKey(skipAllKeyTextBox, e);
+        }
+
+        /// <summary>Shows the key that was pressed in the box and saves it.</summary>
+        private Key ChooseKey(TextBox textBox, KeyEventArgs e)
+        {
+            // With Alt held down the actual key is in SystemKey.
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            e.Handled = true;
+            textBox.Text = key.ToString();
+            // Saved by the caller first.
+            Dispatcher.BeginInvoke(() => settingsManager.Save());
+            return key;
+        }
+
+        private void ThemeChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (themeComboBox.SelectedIndex < 0) return;
+
+            string file = Themes.All[themeComboBox.SelectedIndex].file;
+            if (file == Settings.theme) return;
+
+            Settings.theme = Themes.Apply(file);
             settingsManager.Save();
         }
 

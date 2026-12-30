@@ -1,203 +1,86 @@
-using Newtonsoft.Json;
-using TwitchLib.Client.Events;
 using System;
 using System.Collections.Generic;
-using System.IO;
-
+using System.Linq;
 
 namespace TTSBot;
 
-public class CommandsManager{
+/// <summary>
+/// The chat commands, what each one runs, and the text, privilege and enabled state the user chose for it.
+/// </summary>
+public class CommandsManager
+{
+    private readonly string commandFilePath = DataFile.PathOf("commandFile.json");
 
-    private TextToSpeech tts;
+    private readonly List<(Commands command, Action<ChatData> action)> commands;
 
-    public Dictionary<Delegate, Commands> commands = new Dictionary<Delegate, Commands>();
+    public IEnumerable<Commands> All => commands.Select(item => item.command);
 
-    public string commandFilePath = Directory.GetCurrentDirectory() + "\\data\\commandFile.json";
-
-
-    public CommandsManager(TextToSpeech tts){
-
-        this.tts = tts;
-
-                    // Default Dictionary
-            commands = new Dictionary<Delegate, Commands>
+    public CommandsManager(TextToSpeech tts)
+    {
+        commands = new()
         {
-            { tts.CloseTTS, new Commands("!closetts",Commands.UserLevel.ADMIN, "!closetts", true , "{0}","Closes the TTS twitch_bot.") },
-            { tts.SetIgnoreWord, new Commands("!ignoreword",Commands.UserLevel.STREAMER, "!ignoreword", true , "{0} [word]","Adds word to be ignored, will not speak the entire user message.") },
-            { tts.SetUnignoreWord, new Commands("!unignoreword",Commands.UserLevel.STREAMER, "!unignoreword", true , "{0} [word]" ,"Removes word if it has previously been added to the ignore word list.") },
-            { tts.SetAlias, new Commands("!alias",Commands.UserLevel.MOD, "!alias", true , "{0} #","Gives the chat user name an alternative alias in text to speech.") },
-            { tts.SetUserAlias, new Commands("!useralias",Commands.UserLevel.MOD, "!useralias", true , "{0} [userName] #","Gives another chat user name an alternative alias in text to speech.") },                
-            { tts.DisplayBlackList, new Commands("!ignorelist",Commands.UserLevel.MOD, "!ignorelist", true , "{0}","Displays the userNames currently being ignored in chat.") }, 
-            { tts.SetIgnore, new Commands("!ignore",Commands.UserLevel.MOD, "!ignore", true , "{0} [userName]","Mutes the specified user.") }, 
-            { tts.SetUnignore, new Commands("!unignore",Commands.UserLevel.MOD, "!unignore", true , "{0} [userName]","Unmutes the specified user.") },  
-            { tts.DisplayAvailableVoices, new Commands("!voices",Commands.UserLevel.USER, "!voices", true , "{0}","Displays the available voices and the number indicies.") },  
-            { tts.SetVoice, new Commands("!voice",Commands.UserLevel.USER, "!voice", true , "{0} #","Chooses an available voice using the number index.") },
-            { tts.SetUserVoice, new Commands("!uservoice",Commands.UserLevel.MOD, "!uservoice", true , "{0} [userName] #","Chooses an available voice for a specified user using the number index.") }, 
-            { tts.SetSubstituteWord, new Commands("!substitute",Commands.UserLevel.STREAMER, "!substitute", true , "{0} [word] [substitute words]","Substitutes a word for another word or phrase.") },    
-            { tts.RemoveSubstitute, new Commands("!removesubstitute",Commands.UserLevel.STREAMER, "!removesubstitute", true , "{0} [word]","Removes a word that was previously being substituted.") },
-            { tts.SetRegex, new Commands("!regex",Commands.UserLevel.STREAMER, "!regex", true , "{0} [regex] [substitute words]","Substitutes a regular expression for another word or phrase.") }, 
-            { tts.RemoveRegex, new Commands("!removeregex",Commands.UserLevel.STREAMER, "!removeregex", true , "{0} [regex]","Removes a regular expression that was previously being substituted.") },
-
+            (new Commands("!closetts", Commands.UserLevel.ADMIN, "!closetts", true, "{0}", "Closes the TTS twitch_bot."), tts.CloseTTS),
+            (new Commands("!ignoreword", Commands.UserLevel.STREAMER, "!ignoreword", true, "{0} [word]", "Adds word to be ignored, will not speak the entire user message."), tts.SetIgnoreWord),
+            (new Commands("!unignoreword", Commands.UserLevel.STREAMER, "!unignoreword", true, "{0} [word]", "Removes word if it has previously been added to the ignore word list."), tts.SetUnignoreWord),
+            (new Commands("!alias", Commands.UserLevel.MOD, "!alias", true, "{0} #", "Gives the chat user name an alternative alias in text to speech."), tts.SetAlias),
+            (new Commands("!useralias", Commands.UserLevel.MOD, "!useralias", true, "{0} [userName] #", "Gives another chat user name an alternative alias in text to speech."), tts.SetUserAlias),
+            (new Commands("!ignorelist", Commands.UserLevel.MOD, "!ignorelist", true, "{0}", "Displays the userNames currently being ignored in chat."), tts.DisplayBlackList),
+            (new Commands("!ignore", Commands.UserLevel.MOD, "!ignore", true, "{0} [userName]", "Mutes the specified user."), tts.SetIgnore),
+            (new Commands("!unignore", Commands.UserLevel.MOD, "!unignore", true, "{0} [userName]", "Unmutes the specified user."), tts.SetUnignore),
+            (new Commands("!voices", Commands.UserLevel.USER, "!voices", true, "{0}", "Displays the available voices and the number indicies."), tts.DisplayAvailableVoices),
+            (new Commands("!voice", Commands.UserLevel.USER, "!voice", true, "{0} #", "Chooses an available voice using the number index."), tts.SetVoice),
+            (new Commands("!uservoice", Commands.UserLevel.MOD, "!uservoice", true, "{0} [userName] #", "Chooses an available voice for a specified user using the number index."), tts.SetUserVoice),
+            (new Commands("!substitute", Commands.UserLevel.STREAMER, "!substitute", true, "{0} [word] [substitute words]", "Substitutes a word for another word or phrase."), tts.SetSubstituteWord),
+            (new Commands("!removesubstitute", Commands.UserLevel.STREAMER, "!removesubstitute", true, "{0} [word]", "Removes a word that was previously being substituted."), tts.RemoveSubstitute),
+            (new Commands("!regex", Commands.UserLevel.STREAMER, "!regex", true, "{0} [regex] [substitute words]", "Substitutes a regular expression for another word or phrase."), tts.SetRegex),
+            (new Commands("!removeregex", Commands.UserLevel.STREAMER, "!removeregex", true, "{0} [regex]", "Removes a regular expression that was previously being substituted."), tts.RemoveRegex),
         };
 
-        if (!Load()){
-
-            Save();
-
-        }
-
+        if (!Load()) Save();
     }
 
-    public bool AddCommand(Delegate command = null, string name = "", Commands.UserLevel privilegeLevel = Commands.UserLevel.STREAMER, string ttsComparisonCommand = "", bool enabled = true, string usage = "@", string description = ""){
-
-        try{
-        commands.Add(command, new Commands(name, privilegeLevel, ttsComparisonCommand, enabled, usage, description));
-        return true;
-        }catch{
-        return false;
-        }
-    }
-
-    public bool ToggleCommand(Delegate command, bool enabled){
-
-        try{
-            if (command != null){
-                
-                Commands userCommand = commands[command];
-                userCommand.enabled = enabled;
-                commands[command] = userCommand;
-                Save();
-                return true;
-
-            }
-
-
-        }catch{
-            return false;
-        }
-
-        return false;
-    }
-
-    public bool ModifyCommand(Delegate command, string ttsComparisonCommand)
+    /// <summary>
+    /// Finds the enabled command that this user level may run. If two commands were given the same
+    /// text, the one with the highest privilege wins.
+    /// </summary>
+    public Action<ChatData>? Find(string text, Commands.UserLevel userLevel)
     {
+        Commands? best = null;
+        Action<ChatData>? bestAction = null;
 
-        try
+        foreach (var (command, action) in commands)
         {
-            if (ttsComparisonCommand != null)
+            if (command.enabled
+                && command.ttsComparisonCommand == text
+                && command.privilageLevel <= userLevel
+                && (best == null || command.privilageLevel > best.privilageLevel))
             {
-
-                // make list of all strings contained in the commands dictionary
-                List<string> theList = new List<string>();
-                foreach (var item in commands)
-                {
-                    theList.Add(item.Value.ttsComparisonCommand);
-                }
-                if (!theList.Contains(ttsComparisonCommand))
-                {
-                    Commands userCommand = commands[command];
-                    userCommand.ttsComparisonCommand = ttsComparisonCommand;
-                }
-                else
-                {
-                    // ttsComparisonCommand is already in the command list.
-                    System.Console.WriteLine("ttsComparisonCommand is already in the command list.");
-                    return false;
-                }
+                best = command;
+                bestAction = action;
             }
         }
-        catch
-        {
-            // command key may already exist in dictionary or command is null
-            System.Console.WriteLine("Command key may already exist in dictionary or command is null");
-            return false;
-        }
-        return true;
+
+        return bestAction;
     }
 
+    private bool Load()
+    {
+        List<Commands?>? saved = DataFile.Load<List<Commands?>>(commandFilePath);
+        if (saved == null) return false;
 
-    public bool Load()
+        foreach (Commands? item in saved)
         {
+            Commands? command = All.FirstOrDefault(x => x.name == item?.name);
+            if (command == null || item == null) continue;
 
-       if (File.Exists(commandFilePath))
-        {
-
-            try
-            {
-                FileStream fs = new FileStream(commandFilePath, FileMode.Open, FileAccess.Read);
-                StreamReader sr = new StreamReader(fs);
-                sr.BaseStream.Seek(0, SeekOrigin.Begin);
-                string str = sr.ReadToEnd();
-                if (str != null)
-                {
-
-                    List<Commands>? commandList = JsonConvert.DeserializeObject<List<Commands>>(str);
-                    
-                    foreach (var item in commandList){
-                        foreach (var kvitem in commands){
-                            if (kvitem.Value.name == item.name){
-                                commands[kvitem.Key] = item;
-                            }
-                        }
-
-                    }
-                }
-                sr.Close();
-                fs.Close();
-            }
-            catch
-            {
-                System.Console.WriteLine("A problem occurred while trying to load commandFile.json");
-                return false;
-            }
-        }
-        else{
-            return false;
-        }
-
-    
-        return true;
-
-    }
-
-    public bool Save()
-
-        {
-
-        try{
-            if (!File.Exists(commandFilePath)){
-            Directory.CreateDirectory(Path.GetDirectoryName(commandFilePath));
-            }
-        }
-        catch{
-
-            System.Console.WriteLine("A problem occurred while trying to create the commandFilePath Directory.");
-        }
-
-
-        try
-        {
-            FileStream fs = new FileStream(commandFilePath, FileMode.Create, FileAccess.Write);
-            StreamWriter sw = new StreamWriter(fs);
-            List<Commands> commandList = new List<Commands>();
-            foreach (var item in commands){
-                commandList.Add(item.Value);
-            }
-            string commandJson = JsonConvert.SerializeObject(commandList);
-            sw.WriteLine(commandJson);
-            sw.Flush();
-            sw.Close();
-            fs.Close();
-        }
-        catch
-        {
-            System.Console.WriteLine("A problem occurred while trying to save commandFile.json");
-            return false;
+            // Only what the user can change. Usage and description always come from the program.
+            command.ttsComparisonCommand = item.ttsComparisonCommand ?? command.name;
+            command.enabled = item.enabled;
+            if (Enum.IsDefined(item.privilageLevel)) command.privilageLevel = item.privilageLevel;
         }
 
         return true;
     }
 
-
+    public bool Save() => DataFile.Save(commandFilePath, All);
 }

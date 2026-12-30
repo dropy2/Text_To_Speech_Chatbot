@@ -1,1000 +1,454 @@
-using TwitchLib.Client;
-using TwitchLib.Client.Enums;
-using TwitchLib.Client.Events;
-using TwitchLib.Client.Extensions;
-using TwitchLib.Client.Models;
-using TwitchLib.Communication.Clients;
-using TwitchLib.Communication.Models;
-
+using ExtensionMethods;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
 using System.Speech.Synthesis;
 using System.Text.RegularExpressions;
-using System.Collections.ObjectModel;
-using System.Collections.Generic;
-using System;
-using System.Linq;
-
 using System.Threading;
 
-using ExtensionMethods;
+namespace TTSBot
+{
+    /// <summary>Runs the chat commands and speaks the chat messages.</summary>
+    public class TextToSpeech
+    {
+        private static readonly Regex notAllowedInAlias = new(@"[^a-zA-Z0-9 -.&,%£+=?*@!#]");
 
-using System.Diagnostics;
-using KickLib.Client;
-using System.Windows;
+        public readonly TwitchBot twitch_bot;
 
+        public readonly CommandsManager commands;
 
-namespace TTSBot {
+        /// <summary>Raised by the command that closes the program. Not raised on the UI thread.</summary>
+        public event Action? CloseRequested;
 
-    public class TextToSpeech {
+        private readonly SettingsManager settingsManager;
 
-        public TwitchBot? twitch_bot;
+        private readonly ChatUserManager users = new();
 
-        public KickBot? kick_bot;
+        private readonly IgnoredWords ignoredWords = new();
 
-        private ChatUserManager users = new ChatUserManager();
+        private readonly SubstitutionWords substitutionWords = new();
 
-        private IgnoredWords ignoredWords = new IgnoredWords();
+        // Commands run when they arrive while the speech thread may be preparing a message, and both use the
+        // three objects above. Never held while speaking.
+        private readonly object dataLock = new();
 
-        private SubstitutionWords substitutionWords = new SubstitutionWords();
+        private readonly SpeechSynthesizer synth = new();
+
+        private readonly Lazy<IReadOnlyList<InstalledVoice>> voices;
+
+        // Messages waiting to be spoken.
+        private readonly BlockingCollection<ChatData> messageBuffer = new();
+
+        private readonly CancellationTokenSource cts = new();
+
+        private KickBot? kick_bot;
 
         private string previousUserName = "";
 
-        private SettingsManager botSettingManager;
-
-        public bool running = true;
-
-        public CommandsManager commands;
-
-        public Thread MainLoopMessageStackCheckingThread;
-
-        public CancellationTokenSource cts;
-
-        public SpeechSynthesizer synth = new SpeechSynthesizer();
-
-        public Queue<ChatData> messageBuffer = new Queue<ChatData>();
-
-
-        public TextToSpeech()
+        public TextToSpeech(SettingsManager settingsManager)
         {
+            this.settingsManager = settingsManager;
+            voices = new(() => synth.GetInstalledVoices());
+            commands = new CommandsManager(this);
+            twitch_bot = new TwitchBot(this, settingsManager.settings);
 
-            this.commands = new CommandsManager(this);
-            this.twitch_bot = new TwitchBot(this);
-            this.kick_bot = new KickBot(this);
-
-            this.botSettingManager = Application.Current.Properties["settings_manager"] as SettingsManager;
-
-            cts = new CancellationTokenSource();
-
-            run();
+            // A background thread cannot keep the program running after its window is closed.
+            new Thread(MainLoop) { IsBackground = true, Name = "Speech" }.Start();
         }
 
-        public void run()
+        /// <summary>Handles a new chat message: runs it if it is a command, and queues it for speaking.</summary>
+        public void Receive(ChatData chatData)
         {
-
-
-            cts.Dispose();
-
-            cts = new CancellationTokenSource();
-
-            MainLoopMessageStackCheckingThread = new Thread(() => MainLoop(cts.Token));
-
-            MainLoopMessageStackCheckingThread.Start();
-
+            CheckForChatCommands(chatData);
+            messageBuffer.Add(chatData);
         }
 
-        public void MainLoop(CancellationToken cancellationToken)
+        /// <summary>Pauses or resumes the speech. Returns null if there was nothing to pause.</summary>
+        public bool? TogglePause()
         {
+            switch (synth.State)
+            {
+                case SynthesizerState.Paused:
+                    synth.Resume();
+                    return false;
+                case SynthesizerState.Speaking:
+                    synth.Pause();
+                    return true;
+                default:
+                    return null;
+            }
+        }
 
+        public void Skip() => synth.SpeakAsyncCancelAll();
+
+        public void SkipAll()
+        {
+            while (messageBuffer.TryTake(out _)) { }
+            Skip();
+        }
+
+        /// <summary>Stops speaking for good.</summary>
+        public void Shutdown()
+        {
+            cts.Cancel();
+            SkipAll();
+            // While paused it would wait forever for the current message to end.
+            if (synth.State == SynthesizerState.Paused) synth.Resume();
+            synth.Dispose();
+        }
+
+        private void MainLoop()
+        {
             try
             {
-                Debug.WriteLine(cancellationToken.IsCancellationRequested.ToString());
-
-                while (this.running)
-                {
-                    if (cancellationToken.IsCancellationRequested) { break; }
-
-                    if (this.messageBuffer.Count > 0)
-                    {
-
-                        ChatData chatData = this.messageBuffer.Dequeue();
-                        // check for any text to speech chat commands 
-                        CheckForChatCommands(chatData);
-                        // Send to speech
-                        Speak(chatData);
-
-                    }
-
-                    Thread.Sleep(100);
-
-                }
-
-                Debug.WriteLine("Exiting MainLoop on message buffer thread.");
-            }
-            catch (Exception e)
-            {
-                // Thread Abort Exception will throw here.
-            }
-        }
-
-        public void ProcessChatMessage(ChatData chatData)
-        {
-
-
-
-            CheckForChatCommands(chatData);
-            // Send to speech
-            Speak(chatData);
-
-        }
-
-        public void Speak(ChatData chatData)
-        {
-
-            string user_name = chatData.user_name;
-
-            Debug.WriteLine("LEVEL {}", chatData.user_level.ToString());
-
-            //check for alias
-            ChatUser user = new ChatUser(user_name, origin:chatData.origin);
-            if (users.IsUserInList(user))
-            {
-                user = users.GetUser(user);
-                user_name = user.alias;
-            }
-
-            // ensure message is not null
-            if (chatData.message != null) {
-
-                // if the user exists they might be set to ignore or message starts with ! char
-                if ((!user.ignored) && (!(chatData.message[0] == "!"[0])) && (!(ignoredWords.ContainsIgnoredWord(chatData.message))))
+                // Sleeps until there is a message.
+                foreach (ChatData chatData in messageBuffer.GetConsumingEnumerable(cts.Token))
                 {
                     try
                     {
-
-                            if (!this.botSettingManager.settings.settingDictionary["adminSpeaks"] && (chatData.user_level == Commands.UserLevel.ADMIN) ||
-                                !this.botSettingManager.settings.settingDictionary["broadcasterSpeaks"] && (chatData.user_level == Commands.UserLevel.STREAMER) ||
-                                !this.botSettingManager.settings.settingDictionary["modSpeaks"] && (chatData.user_level == Commands.UserLevel.MOD) ||
-                                !this.botSettingManager.settings.settingDictionary["vipSpeaks"] && (chatData.user_level == Commands.UserLevel.VIP) ||
-                                !this.botSettingManager.settings.settingDictionary["userSpeaks"] && (chatData.user_level == Commands.UserLevel.USER) ||
-                                !this.botSettingManager.settings.settingDictionary["subscriberSpeaks"] && chatData.is_subscriber)
-                            { return; }
-
-
-                            //only use username said something, if not saying for first time in a row.
-                            string spokenString = "";
-
-                            //substitute any words in the user message for the ones in the substitution dictionary.
-                            string messageToTextToSpeech = SubstituteWords(chatData);
-
-                            System.Console.WriteLine("user_name : {0}", user_name);
-                            System.Console.WriteLine("previousUserName : {0}", previousUserName);
-
-                            if (previousUserName == user_name)
-                            {
-
-                                spokenString = messageToTextToSpeech;
-
-                            }
-                            else
-                            {
-                                // speak username if enabled
-                                if (this.botSettingManager.settings.settingDictionary["speakUserNameEnabled"])
-                                {
-                                    spokenString = user_name + " " + this.botSettingManager.settings.saidString + " " + messageToTextToSpeech;
-                                }
-                                else
-                                {
-                                    spokenString = messageToTextToSpeech;
-                                }
-
-                            }
-                            // Initialize a new instance of the SpeechSynthesizer.  
-                            //synth = new SpeechSynthesizer();
-
-
-
-                            // Configure the audio output.   
-                            synth.SetOutputToDefaultAudioDevice();
-
-
-                            // This requires testing to see if the voiceNumber index is correct.
-                            // assign a random voice based on userName unless already set
-                            int voiceNumber = user.name.GetIntFromString();
-                            // make that number fall between the bounds of the voices available
-                            ReadOnlyCollection<InstalledVoice> voicesAvailable = synth.GetInstalledVoices();
-                            int voicesAvailableCount = voicesAvailable.Count;
-                            int defaultVoiceIndex = (voiceNumber) % (voicesAvailableCount);
-
-
-                            //get voice name based on default index
-                            synth.SelectVoice(voicesAvailable[defaultVoiceIndex].VoiceInfo.Name);
-
-                            // Set the voice based on Name
-                            if (user.voiceName != "")
-                            {
-                                synth.SelectVoice(user.voiceName);
-                            }
-
-                            // Set the speech volume
-                            synth.Volume = (int)this.botSettingManager.settings.volume;
-
-                            //synth.SelectVoiceByHints(VoiceGender.NotSet,VoiceAge.NotSet,user.voiceNumber);
-                            // Speak a string.  
-                            synth.Speak(spokenString);
-
-                            previousUserName = user_name;
-
-                        }
-                        // Don't speak message
-
-                    catch
-                    {
-
+                        Speak(chatData);
                     }
-
+                    catch (Exception ex) when (!cts.IsCancellationRequested)
+                    {
+                        // Skipping a message ends up here too. One failed message must not stop the ones after it.
+                        Debug.WriteLine(ex);
+                    }
                 }
-
             }
-
+            catch (Exception ex) when (cts.IsCancellationRequested)
+            {
+                Debug.WriteLine("Speech thread stopped: " + ex.Message);
+            }
         }
 
-
-        private string SubstituteWords(ChatData chat_message) {
-
-
-            string output = chat_message.message;
-
-            try {
-
-                // check if subsitute is enabled
-                if (this.botSettingManager.settings.settingDictionary["substituteEnabled"])
-                {
-                    if (substitutionWords.subwords.words != null)
-                    {
-                        if (substitutionWords.subwords.words.Count > 0)
-                        {
-
-                            try
-                            {
-                                var words = string.Join("|", substitutionWords.subwords.words.Keys);
-                                System.Console.WriteLine("Word Sub Pattern Matches : " + $@"\b({words})\b");
-                                output = Regex.Replace(chat_message.message, $@"\b({words})\b", delegate (Match m)
-                                {
-
-                                    return substitutionWords.subwords.words[Regex.Escape(m.Value)].PickRandom();
-                                }
-
-                                );
-                            }
-                            catch
-                            {
-                                System.Console.WriteLine("Regex match failed.");
-                            }
-                        }
-                    }
-
-                }
-
-                // check if substituteregex enabled
-                if (this.botSettingManager.settings.settingDictionary["substituteRegexEnabled"])
-                {
-                    if (substitutionWords.subwords.regularexpressions != null) {
-
-                        if (substitutionWords.subwords.regularexpressions.Count > 0)
-                        {
-
-                            // this will iterate over regular expressions in the regular expression dictionary so care should be taken with the entered patterns.
-                            foreach (KeyValuePair<string, List<string>> item in substitutionWords.subwords.regularexpressions)
-                            {
-                                try
-                                {
-                                    output = Regex.Replace(output, item.Key, item.Value.PickRandom());
-                                    System.Console.WriteLine("Regex Sub Pattern Matches : " + item.Key + " : Sub : " + item.Value);
-                                }
-                                catch
-                                {
-                                    System.Console.WriteLine("Regex match failed.");
-                                    System.Console.WriteLine("Regex Sub Pattern Matches : " + item.Key + " : Sub : " + item.Value);
-                                }
-                            }
-                        }
-
-                    }
-                }
-
-            }
-
-            catch (Exception exp)
-            {
-                System.Console.WriteLine(exp.ToString());
-                System.Console.WriteLine("Problems in SubstituteWords.");
-                return "";
-
-            }
-
-            return output;
-            
-       }
-
-
-
-        public void CheckForChatCommands(ChatData chatData)
+        private void Speak(ChatData chatData)
         {
+            Settings settings = settingsManager.settings;
+            string spokenString;
+            string userName;
+            string voiceName;
 
-            string[] words = chatData.message.Split(' ');
-
-
-            if (words.Length > 0)
+            lock (dataLock)
             {
+                if (!ShouldSpeak(chatData, settings)) return;
 
-                // Create new dictionary only where command enabled == true
-                Dictionary<Delegate, Commands> commmandDict = new Dictionary<Delegate, Commands>();
-                foreach(var item in commands.commands){
-                    if (item.Value.enabled == true){
-                        commmandDict.Add(item.Key, item.Value);
-                        
-                    }
-                }
+                ChatUser? user = users.Find(chatData.user_name, chatData.origin);
+                if (user is { ignored: true }) return;
 
-
-                // Admin Only Commands
-                if (chatData.user_level >= Commands.UserLevel.ADMIN)
-                {
-                    foreach (var item in commmandDict)
-                    {
-                        if ((item.Value.ttsComparisonCommand == words[0]) && (item.Value.privilageLevel == Commands.UserLevel.ADMIN))
-                        {
-                            
-                            item.Key.DynamicInvoke(chatData);
-                            return;
-                        }
-
-                    }
-                }
-
-                // Admin + Broadcaster Commands
-                if (chatData.user_level >= Commands.UserLevel.STREAMER)
-                {
-                    foreach (var item in commmandDict){
-                        if ((item.Value.ttsComparisonCommand == words[0]) && (item.Value.privilageLevel == Commands.UserLevel.STREAMER)){
-                            item.Key.DynamicInvoke(chatData);
-                            return;
-                        }
-
-                    }
-                }
-
-                // Admin + Broadcaster + Moderator commands 
-                if (chatData.user_level >= Commands.UserLevel.MOD)
-
-                {
-                    foreach (var item in commmandDict){
-                    if ((item.Value.ttsComparisonCommand == words[0]) && (item.Value.privilageLevel == Commands.UserLevel.MOD)){
-                        item.Key.DynamicInvoke(chatData);
-                        return;
-                    }
-
-                }                   
-                }
-
-                // Admin + Boardcaster + Mod + VIP commands 
-                if (chatData.user_level >= Commands.UserLevel.VIP)
-
-                {
-                    foreach (var item in commmandDict)
-                    {
-                        if ((item.Value.ttsComparisonCommand == words[0]) && (item.Value.privilageLevel == Commands.UserLevel.VIP))
-                        {
-                            item.Key.DynamicInvoke(chatData);
-                            return;
-                        }
-
-                    }
-                }
-
-                // USER/Everyone commands 
-
-                foreach (var item in commmandDict)
-                {
-                    if ((item.Value.ttsComparisonCommand == words[0]) && (item.Value.privilageLevel == Commands.UserLevel.USER))
-                    {
-                        item.Key.DynamicInvoke(chatData);
-                        return;
-                    }
-
-                }
-
-
+                userName = user?.alias ?? chatData.user_name;
+                voiceName = user?.voiceName ?? "";
+                spokenString = substitutionWords.Apply(
+                    chatData.message,
+                    settings.settingDictionary["substituteEnabled"],
+                    settings.settingDictionary["substituteRegexEnabled"]);
             }
 
-        }
-
-        public bool SetRegex(ChatData chatData){
-
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 2){
-                // typical input in the form of !regex \b8=*D\b|\b8-*D\b wub
-                string pattern = wordList[1];
-                string wordToSubstitute = String.Join(" ", wordList.Skip(2));
-
-                substitutionWords.AddRegularExpressionSubPair(pattern, wordToSubstitute);
-                substitutionWords.Save();
-
-                var message1 = String.Format("{0} regex pattern will be substituted with {1} in text to speech.", pattern, wordToSubstitute);
-
-                OutputMessage(chatData, message1);
-
-                return true;
-
-            }
-
-            var message2 = String.Format("Please enter the command in the form : !regex pattern substitute");
-
-            OutputMessage(chatData, message2);
-
-            return false;
-
-        }
-
-        private void OutputMessage(ChatData chatData, string message) {
-
-            if (chatData.origin == "TWITCH")
-                twitch_bot.client.SendMessage(chatData.channel, message);
-            if (chatData.origin == "KICK")
-                kick_bot.SendMessage(chatData.channel, message);
-
-        }
-
-        public bool RemoveRegex(ChatData chatData){
-
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 1){
-                string pattern = wordList[1];
-
-                bool success = substitutionWords.RemoveRegularExpressionSubPair(pattern);
-
-                if (success){
-
-                    var message1 = String.Format("{0} pattern has been removed from the word regex substitution list.", pattern);
-                        
-                    OutputMessage(chatData, message1);
-
-                    substitutionWords.Save();
-                return true;
-                }
-                else{
-
-                    var message2 = String.Format("Could not remove {0} pattern from the regex substitution list.", pattern);
-
-                    OutputMessage(chatData, message2);
-                    
-                    return false;
-                }
-
-            }
-
-            var message3 = String.Format("Please enter word to remove in the form of !removeregex word.");
-
-            OutputMessage(chatData, message3);
-
-            return false;
-
-
-        }
-        
-        public bool RemoveSubstitute(ChatData chatData){
-
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 1){
-                string wordToRemove = wordList[1];
-
-
-                bool success = substitutionWords.RemoveWord(wordToRemove);
-
-                if (success){
-
-                    var message1 = String.Format("{0} has been removed from the word substitution list.", wordToRemove);
-                    OutputMessage(chatData, message1);
-                    
-                substitutionWords.Save();
-                return true;
-                }
-                else{
-
-                    var message2 = String.Format("Could not remove {0} from the word substitution list.", wordToRemove);
-                    OutputMessage(chatData, message2);
-                    return false;
-                }
-
-            }
-
-            var message3 = String.Format("Please enter word to remove in the form of !removesubstitute word.");
-            OutputMessage(chatData, message3);
-            return false;
-
-        }
-
-        public bool SetSubstituteWord(ChatData chatData){
-
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 2){
-                // typical input in the form of !substitute <3 wub
-                string word = wordList[1];
-                if ((word.Length > 0)||(word != "")||(word != " "))
-                {
-                    System.Console.WriteLine(String.Format("word : {0}", word));
-                    string wordToSubstitute = String.Join(" ", wordList.Skip(2));
-
-                    substitutionWords.AddWordPair(word, wordToSubstitute);
-                    substitutionWords.Save();
-
-                    var message1 = String.Format("{0} will be substituted with {1} in text to speech.", word, wordToSubstitute);
-
-                    OutputMessage(chatData,message1);
-                    return true;
-                }
-
-            }
-
-            var message2 = String.Format("Please enter the command in the form : !substitute word substitute");
-            OutputMessage(chatData, message2);
-            return false;
-
-        }
-
-
-        public bool DisplayBlackList(ChatData chatData){
-           
-
-            List<ChatUser> ignoredList = new List<ChatUser>();
-
-            // get only users where ignore is true and put into new list
-
-            foreach (ChatUser user in users.users){
-
-                if (user.ignored == true){
-
-                    ignoredList.Add(user);
-                }
-
-            }
-
-            List<string> names = new List<string>();
-
-            foreach (ChatUser user in ignoredList){
-
-                names.Add(user.name);
-
-            }
-
-            string output = "";
-            output = String.Join(",", names);
-
-            var message1 = String.Format("Ignored Users : {0}.", output);
-
-            OutputMessage (chatData, message1);
-
-            return true;
-
-
-        }
-
-        public bool SetVoice(ChatData chatData){
-
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 1)
+            // only say who said it if it is not the same user as last time
+            if (previousUserName != userName && settings.settingDictionary["speakUserNameEnabled"])
             {
-
-                int voiceNumber = -1;
-                string voiceNumberString = wordList[1]; 
-                try{
-                    voiceNumber = int.Parse(voiceNumberString);
-                }
-                catch{
-                    var message1 = String.Format("{0} is not a vaild voice number.", voiceNumberString);
-
-                    OutputMessage(chatData, message1);
-                    System.Console.WriteLine("Problem parsing string to int in SetVoice.");
-                    return false;
-                }
-
-                // Initialize a new instance of the SpeechSynthesizer.  
-                SpeechSynthesizer synth = new SpeechSynthesizer();
-                ReadOnlyCollection <InstalledVoice> installedVoices  = synth.GetInstalledVoices();
-                if ( 0 <= voiceNumber && voiceNumber <= (installedVoices.Count - 1)){
-
-                    ChatUser user = new ChatUser(chatData.user_name, origin:chatData.origin);
-                    if (users.IsUserInList(user)){
-
-                        user = users.GetUser(user);
-                        users.RemoveUser(user);
-                        user.voiceNumber = voiceNumber;
-                        user.voiceName = installedVoices[voiceNumber].VoiceInfo.Name;
-                        users.AddUser(user);
-
-                    }
-                    else{
-
-                        user.voiceNumber = voiceNumber;
-                        user.voiceName = installedVoices[voiceNumber].VoiceInfo.Name;
-                        users.AddUser(user);
-                        
-                    }
-                    var message2 = String.Format("{0} has selected voice : {1}", user.name, user.voiceName);
-                    OutputMessage(chatData, message2);
-
-                    users.Save();
-
-                }
-
+                spokenString = $"{userName} {settings.saidString} {spokenString}";
             }
 
-            return true;
-
-
-        }
-
-        public bool SetUserVoice(ChatData chatData){
-
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 2)
-            {   
-
-                int voiceNumber = -1;
-                string userName = wordList[1];
-                string voiceNumberString = wordList[2]; 
-                try{
-                    voiceNumber = int.Parse(voiceNumberString);
-                }
-                catch{
-                    var message1 = String.Format("{0} is not a vaild voice number.", voiceNumberString);
-                    OutputMessage(chatData,message1);
-                    System.Console.WriteLine("Problem parsing string to int in SetVoice.");
-                    return false;
-                }
-
-                // Initialize a new instance of the SpeechSynthesizer.  
-                SpeechSynthesizer synth = new SpeechSynthesizer();
-                ReadOnlyCollection <InstalledVoice> installedVoices  = synth.GetInstalledVoices();
-                if ( 0 <= voiceNumber && voiceNumber <= (installedVoices.Count - 1)){
-
-                    ChatUser user = new ChatUser(userName, origin:chatData.origin);
-                    if (users.IsUserInList(user)){
-
-                        user = users.GetUser(user);
-                        users.RemoveUser(user);
-                        user.voiceNumber = voiceNumber;
-                        user.voiceName = installedVoices[voiceNumber].VoiceInfo.Name;
-                        users.AddUser(user);
-
-                    }
-                    else{
-
-                        user.voiceNumber = voiceNumber;
-                        user.voiceName = installedVoices[voiceNumber].VoiceInfo.Name;
-                        users.AddUser(user);
-                        
-                    }
-                    var message2 = String.Format("{0} voice has been set to voice : {1}", user.name, user.voiceName);
-                    OutputMessage (chatData,message2);
-
-                    users.Save();
-
-                }
-
-            }
-            var message3 = String.Format("Correct useage in the form of !uservoice [UserName] [VoiceNumber]");
-            OutputMessage(chatData,message3);
-
-            return true;
-
-
-        }
-
-        public bool DisplayAvailableVoices(ChatData chatData){
-
-            string voices = "";
-
-            // Initialize a new instance of the SpeechSynthesizer.  
-            SpeechSynthesizer synth = new SpeechSynthesizer();
-
-            // Configure the audio output.   
+            // Done for every message so that it follows when another default device is chosen in Windows.
             synth.SetOutputToDefaultAudioDevice();
+            SelectVoice(voiceName, chatData.user_name);
+            synth.Volume = Math.Clamp(settings.volume, 0, 100);
+            synth.Speak(spokenString);
 
-            ReadOnlyCollection <InstalledVoice> installedVoices  = synth.GetInstalledVoices();
-
-            int index = 0;
-            try{
-            foreach (InstalledVoice voice in installedVoices){
-
-                string voiceName = voice.VoiceInfo.Name;
-                voiceName = voiceName.Replace("Microsoft ", ""); //# remove the word microsoft
-                //voiceName = voiceName.Replace(" English " , ""); //# remove the word English 
-                voiceName = voiceName.Replace("Desktop", "" ); //# remove the word Desktop
-                voiceName = voiceName.Replace("Mobile", ""); //# remove the word Mobile
-                voiceName = voiceName.Replace("-" , ""); //# remove the character "-"
-                voiceName = voiceName.Replace("(Canada)" , ""); // just removes canada for Eva if present
-                string culture = "  ";
-                try{
-                    culture = voice.VoiceInfo.Culture.Name.Substring(3, 2);
-
-                }catch{
-
-                    System.Console.WriteLine("Problem getting last two characters of : " + voice.VoiceInfo.Culture.Name);
-
-                }
-
-                voices += " " + index.ToString() + ". " + voiceName + " (" + culture + ") ";
-                //System.Console.WriteLine(voice.VoiceInfo.Name);
-                index++;
-
-            }
-            }catch{
-                
-                System.Console.WriteLine("Problem gettings installed voices.");
-            }
-
-            var message1 = String.Format("Available Voices : {0}", voices.Substring(0, Math.Min(voices.Length, 500)));
-            OutputMessage(chatData, message1);
-
-            return true;
+            previousUserName = userName;
         }
 
-        public bool SetIgnoreWord(ChatData chatData){
-
-
-            
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 1)
-            {
-
-                ignoredWords.AddWord(wordList[1]);
-                ignoredWords.Save();
-
-                var message1 = String.Format("messages containing {0} will be ignored.", wordList[1]);
-
-                OutputMessage(chatData, message1);
-
-            }
-
-            return true;
-
-
-        }
-
-        public bool SetUnignoreWord(ChatData chatData){
-
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 1)
-            {
-
-                ignoredWords.RemoveWord(wordList[1]);
-                ignoredWords.Save();
-
-                var message1 = String.Format("messages containing {0} will not be ignored.", wordList[1]);
-
-                OutputMessage(chatData , message1);
-
-            }   
-
-            return true;         
-
-
-        }
-
-        public bool CloseTTS(ChatData chatData)
+        private bool ShouldSpeak(ChatData chatData, Settings settings)
         {
+            if (string.IsNullOrWhiteSpace(chatData.message) || chatData.message[0] == '!') return false;
 
-            System.Console.WriteLine("Closing TTS.");
-            try
+            string levelSetting = chatData.user_level switch
             {
-                if (this.botSettingManager.settings.settingDictionary["displayDisconnectionMessage"])
-                {
-                    var message1 = "Closing TTS TwitchBot.";
-                    OutputMessage(chatData, message1);
-                }
-            }
-            catch (Exception ex)
+                Commands.UserLevel.ADMIN => "adminSpeaks",
+                Commands.UserLevel.STREAMER => "broadcasterSpeaks",
+                Commands.UserLevel.MOD => "modSpeaks",
+                Commands.UserLevel.VIP => "vipSpeaks",
+                _ => "userSpeaks"
+            };
+
+            return settings.settingDictionary[levelSetting]
+                && (!chatData.is_subscriber || settings.settingDictionary["subscriberSpeaks"])
+                && !ignoredWords.ContainsIgnoredWord(chatData.message);
+        }
+
+        /// <summary>
+        /// Selects the voice the user chose. If they did not choose one, or it is no longer installed,
+        /// they get one based on their name, so that it is always the same.
+        /// </summary>
+        private void SelectVoice(string voiceName, string userName)
+        {
+            List<string> available = voices.Value.Where(voice => voice.Enabled).Select(voice => voice.VoiceInfo.Name).ToList();
+            if (available.Count == 0) return;
+
+            if (!available.Contains(voiceName))
             {
-                Debug.WriteLine(ex.ToString());
+                voiceName = available[(int)(userName.ToLowerInvariant().GetIntFromString() % (uint)available.Count)];
             }
+
+            synth.SelectVoice(voiceName);
+        }
+
+        private void CheckForChatCommands(ChatData chatData)
+        {
+            string[] words = SplitWords(chatData);
+            if (words.Length == 0) return;
+
+            Action<ChatData>? command = commands.Find(words[0], chatData.user_level);
+            if (command == null) return;
 
             try
             {
-                cts.Cancel();
+                lock (dataLock) command(chatData);
             }
             catch (Exception ex)
             {
-                Debug.WriteLine(ex.ToString());
+                Debug.WriteLine(ex);
             }
-            // Possibly need reference to WPF window to close keyboard hooks etc properly.
-            // In the mean time.
-            // BruteForce the Exit.
-            Environment.Exit(0);
-
-            return true;
-
         }
 
-        public bool SetAlias(ChatData chatData)
+        // Two spaces in a row must not produce an empty word.
+        private static string[] SplitWords(ChatData chatData)
         {
-
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 1)
-            {
-
-                string alias = Sanitize(String.Join(" ", wordList.Skip(1)));
-                ChatUser user = new ChatUser(chatData.user_name, alias, origin:chatData.origin);
-                if (user != null)
-                {
-
-                    if (users.IsUserInList(user))
-                    {
-
-                        user = users.GetUser(user);
-                        users.RemoveUser(user);
-                        user.alias = alias;
-                        users.AddUser(user);
-                    }
-                    else
-                    {
-
-                        users.AddUser(user);
-
-                    }
-
-                    var message1 = String.Format("{0}'s alias has been set to {1}", chatData.user_name, alias);
-
-                    OutputMessage(chatData, message1);
-
-                    users.Save();
-
-                    return true;
-
-                }
-
-
-            }
-
-            return true;
-
-
+            return chatData.message.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         }
 
-        public bool SetUserAlias(ChatData chatData){
+        // Twitch puts an @ in front of a name when it completes it.
+        private static string UserNameFrom(string word) => word.TrimStart('@');
 
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 2)
-            {
-                string userName = wordList[1];
-                string alias = Sanitize(String.Join(" ", wordList.Skip(2)));
-                ChatUser user = new ChatUser(userName, alias, origin:chatData.origin);
-                if (user != null)
-                {
-
-                    if (users.IsUserInList(user))
-                    {
-
-                        user = users.GetUser(user);
-                        users.RemoveUser(user);
-                        user.alias = alias;
-                        users.AddUser(user);
-                    }
-                    else
-                    {
-
-                        users.AddUser(user);
-
-                    }
-
-                    var message1 = String.Format("{0}'s alias has been set to {1}", userName, alias);
-                    OutputMessage(chatData, message1);
-
-                    users.Save();
-
-                    return true;
-
-                }
-
-
-            }
-
-            var message2 = String.Format("Correct usage in the form !useralias user_name alias");
-            OutputMessage(chatData,message2);
-            return false;
-        }
-
-        public bool SetIgnore(ChatData chatData)
+        private void OutputMessage(ChatData chatData, string message)
         {
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 1)
+            if (chatData.origin == ChatData.Twitch)
             {
-                ChatUser user = new ChatUser(wordList[1], origin:chatData.origin);
-                if (user != null)
-                {
+                twitch_bot.SendMessage(chatData.channel, message);
+            }
+            else if (chatData.origin == ChatData.Kick)
+            {
+                kick_bot ??= new KickBot(this, settingsManager.settings);
+                kick_bot.SendMessage(chatData.channel, message);
+            }
+        }
 
-                    if (users.IsUserInList(user))
-                    {
+        // The chat commands.
 
-                        user = users.GetUser(user);
-                        users.RemoveUser(user);
-                        user.ignored = true;
-                        users.AddUser(user);
-                    }
-                    else
-                    {
+        public void CloseTTS(ChatData chatData) => CloseRequested?.Invoke();
 
-                        user.ignored = true;
-                        users.AddUser(user);
-
-                    }
-
-                    var message1 = String.Format("{0} will be ignored.", user.name);
-
-                    OutputMessage (chatData, message1);
-                    users.Save();
-
-                }
-
+        public void SetRegex(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 3)
+            {
+                OutputMessage(chatData, "Please enter the command in the form : !regex pattern substitute");
+                return;
             }
 
-            return true;
+            // typical input in the form of !regex \b8=*D\b|\b8-*D\b wub
+            string pattern = wordList[1];
+            string wordToSubstitute = string.Join(" ", wordList.Skip(2));
 
-        }
-
-        public bool SetUnignore(ChatData chatData)
-        {
-            string[] wordList = chatData.message.Split(' ');
-            if (wordList.Length > 1)
+            if (!substitutionWords.AddRegularExpressionSubPair(pattern, wordToSubstitute))
             {
-
-                ChatUser user = new ChatUser(wordList[1], origin:chatData.origin);
-                if (user != null)
-                {
-
-                    if (users.IsUserInList(user))
-                    {
-                        user = users.GetUser(user);
-                        users.RemoveUser(user);
-                        user.ignored = false;
-                        users.AddUser(user);
-                    }
-                    else
-                    {
-                        user.ignored = false;
-                        users.AddUser(user);
-                    }
-
-                    var message1 = String.Format("{0} will not be ignored.", user.name);
-                    OutputMessage(chatData, message1);
-                    users.Save();
-
-                }
-
-
+                OutputMessage(chatData, $"{pattern} is not a valid regex pattern.");
+                return;
             }
 
-            return true;
-
+            substitutionWords.Save();
+            OutputMessage(chatData, $"{pattern} regex pattern will be substituted with {wordToSubstitute} in text to speech.");
         }
 
-        private string Sanitize(string str)
+        public void RemoveRegex(ChatData chatData)
         {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 2)
+            {
+                OutputMessage(chatData, "Please enter word to remove in the form of !removeregex word.");
+                return;
+            }
 
-            // Allowed Characters only allowed in alias
-            string pattern = @"[^a-zA-Z0-9 -.&,%£+=?*@!#]";
-            // Create a Regex  
-            Regex rg = new Regex(pattern);
+            string pattern = wordList[1];
+            if (!substitutionWords.RemoveRegularExpressionSubPair(pattern))
+            {
+                OutputMessage(chatData, $"Could not remove {pattern} pattern from the regex substitution list.");
+                return;
+            }
 
-            string match = rg.Replace(str, "");
-
-            return match;
-
+            substitutionWords.Save();
+            OutputMessage(chatData, $"{pattern} pattern has been removed from the word regex substitution list.");
         }
 
+        public void SetSubstituteWord(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 3)
+            {
+                OutputMessage(chatData, "Please enter the command in the form : !substitute word substitute");
+                return;
+            }
 
+            // typical input in the form of !substitute <3 wub
+            string word = wordList[1];
+            string wordToSubstitute = string.Join(" ", wordList.Skip(2));
 
+            substitutionWords.AddWordPair(word, wordToSubstitute);
+            substitutionWords.Save();
+            OutputMessage(chatData, $"{word} will be substituted with {wordToSubstitute} in text to speech.");
+        }
 
+        public void RemoveSubstitute(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 2)
+            {
+                OutputMessage(chatData, "Please enter word to remove in the form of !removesubstitute word.");
+                return;
+            }
+
+            string word = wordList[1];
+            if (!substitutionWords.RemoveWord(word))
+            {
+                OutputMessage(chatData, $"Could not remove {word} from the word substitution list.");
+                return;
+            }
+
+            substitutionWords.Save();
+            OutputMessage(chatData, $"{word} has been removed from the word substitution list.");
+        }
+
+        public void SetIgnoreWord(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 2) return;
+
+            ignoredWords.AddWord(wordList[1]);
+            ignoredWords.Save();
+            OutputMessage(chatData, $"messages containing {wordList[1]} will be ignored.");
+        }
+
+        public void SetUnignoreWord(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 2) return;
+
+            ignoredWords.RemoveWord(wordList[1]);
+            ignoredWords.Save();
+            OutputMessage(chatData, $"messages containing {wordList[1]} will not be ignored.");
+        }
+
+        public void DisplayBlackList(ChatData chatData)
+        {
+            OutputMessage(chatData, $"Ignored Users : {string.Join(",", users.IgnoredUsers.Select(user => user.name))}.");
+        }
+
+        public void SetIgnore(ChatData chatData) => SetIgnored(chatData, true);
+
+        public void SetUnignore(ChatData chatData) => SetIgnored(chatData, false);
+
+        private void SetIgnored(ChatData chatData, bool ignored)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 2) return;
+
+            ChatUser user = users.GetOrAdd(UserNameFrom(wordList[1]), chatData.origin);
+            user.ignored = ignored;
+            users.Save();
+            OutputMessage(chatData, $"{user.name} will {(ignored ? "" : "not ")}be ignored.");
+        }
+
+        public void SetAlias(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 2) return;
+
+            ChangeAlias(chatData, chatData.user_name, string.Join(" ", wordList.Skip(1)));
+        }
+
+        public void SetUserAlias(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 3)
+            {
+                OutputMessage(chatData, "Correct usage in the form !useralias user_name alias");
+                return;
+            }
+
+            ChangeAlias(chatData, UserNameFrom(wordList[1]), string.Join(" ", wordList.Skip(2)));
+        }
+
+        private void ChangeAlias(ChatData chatData, string userName, string requestedAlias)
+        {
+            string alias = notAllowedInAlias.Replace(requestedAlias, "").Trim();
+            if (alias.Length == 0)
+            {
+                OutputMessage(chatData, "The alias has no letters that can be used.");
+                return;
+            }
+
+            users.GetOrAdd(userName, chatData.origin).alias = alias;
+            users.Save();
+            OutputMessage(chatData, $"{userName}'s alias has been set to {alias}");
+        }
+
+        public void SetVoice(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 2) return;
+
+            ChatUser? user = ChangeVoice(chatData, chatData.user_name, wordList[1]);
+            if (user != null) OutputMessage(chatData, $"{user.name} has selected voice : {user.voiceName}");
+        }
+
+        public void SetUserVoice(ChatData chatData)
+        {
+            string[] wordList = SplitWords(chatData);
+            if (wordList.Length < 3)
+            {
+                OutputMessage(chatData, "Correct usage in the form of !uservoice [UserName] [VoiceNumber]");
+                return;
+            }
+
+            ChatUser? user = ChangeVoice(chatData, UserNameFrom(wordList[1]), wordList[2]);
+            if (user != null) OutputMessage(chatData, $"{user.name} voice has been set to voice : {user.voiceName}");
+        }
+
+        private ChatUser? ChangeVoice(ChatData chatData, string userName, string voiceNumberString)
+        {
+            if (!int.TryParse(voiceNumberString, out int voiceNumber) || voiceNumber < 0 || voiceNumber >= voices.Value.Count)
+            {
+                OutputMessage(chatData, $"{voiceNumberString} is not a valid voice number.");
+                return null;
+            }
+
+            ChatUser user = users.GetOrAdd(userName, chatData.origin);
+            user.voiceNumber = voiceNumber;
+            user.voiceName = voices.Value[voiceNumber].VoiceInfo.Name;
+            users.Save();
+            return user;
+        }
+
+        public void DisplayAvailableVoices(ChatData chatData)
+        {
+            IEnumerable<string> descriptions = voices.Value.Select((voice, index) =>
+                $" {index}. {ShortVoiceName(voice.VoiceInfo.Name)} ({CountryOf(voice.VoiceInfo)}) ");
+
+            OutputMessage(chatData, "Available Voices : " + string.Concat(descriptions));
+        }
+
+        private static string ShortVoiceName(string name)
+        {
+            return name.Replace("Microsoft ", "").Replace("Desktop", "").Replace("Mobile", "").Replace("-", "").Replace("(Canada)", "");
+        }
+
+        private static string CountryOf(VoiceInfo voice)
+        {
+            // "US" from "en-US"
+            string culture = voice.Culture?.Name ?? "";
+            return culture.Length >= 5 ? culture.Substring(3, 2) : "  ";
+        }
     }
-
-
 }

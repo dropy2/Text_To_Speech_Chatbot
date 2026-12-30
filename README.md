@@ -67,7 +67,7 @@ Please read the README!.txt file first here: https://github.com/XcomReborn/CShar
 
  Requires the following libraries:
 
- TwitchLib 3.3.0 - https://github.com/TwitchLib/TwitchLib
+ TwitchLib.Client 3.2.4 - https://github.com/TwitchLib/TwitchLib
  System.Speech - https://docs.microsoft.com/en-us/dotnet/api/system.speech.synthesis.speechsynthesizer?view=netframework-4.8
 
 These can be installed in your IDE of choice, if you are using VSCode NUGet, I would recommend installing NuGet Gallery(v0.0.24) via the marketplace.
@@ -79,13 +79,13 @@ search for and install NuGet.
 
 In Command Pallet (Ctrl+Shift+P)
 open NuGet Gallery
-search for and install TwitchLib 3.3.0
+search for and install TwitchLib.Client 3.2.4
 search for and install System.Speech 6.0.0
 
 If using Visual Studio 2022.
 
 Install Packages using: Tools -> NuGet Package Manager -> Manage NuGet Packages For Solution...
-search for and install TwitchLib 3.3.0
+search for and install TwitchLib.Client 3.2.4
 search for and install System.Speech 6.0.0
 
 <OutputType> WinExe

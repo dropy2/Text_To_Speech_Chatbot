@@ -1,117 +1,78 @@
-//using KickLib.Interfaces;
-using KickLib;
-using System;
+using KickLib.Api.Unofficial;
+using KickLib.Api.Unofficial.Interfaces;
+using KickLib.Api.Unofficial.Models;
+using KickLib.Api.Unofficial.Models.Response.v1.Channels;
+using KickLib.Client;
 using KickLib.Client.Interfaces;
 using KickLib.Client.Models.Args;
-using KickLib.Client;
-using System.Collections.Generic;
-using System.Threading.Tasks;
-using System.Windows;
-using KickLib.Models;
-using System.Net.Mail;
-using WpfApp1.Pages;
+using System;
 using System.Diagnostics;
-//using KickLib.Models.Response.v1.Channels;
-using KickLib.Api.Unofficial.Interfaces;
-using KickLib.Api.Unofficial;
-using KickLib.Api.Unofficial.Models.Response.v1.Channels;
-using KickLib.Api.Unofficial.Models;
-using System.Printing.IndexedProperties;
-
-
+using System.Threading.Tasks;
 
 namespace TTSBot
 {
-
-    public class KickBot{
-
-
-        public IUnofficialKickApi kickApi = new KickUnofficialApi();
-        private SettingsManager? botSettingManager;
-        public string userName = "xereborn";
-        public Queue<ChatData> messageBuffer = new Queue<ChatData>();
-        public TextToSpeech text_to_speech;
-        public IKickClient client = new KickClient();
+    /// <summary>
+    /// The connection to Kick chat. The user interface for it is currently switched off, so
+    /// nothing creates this at startup.
+    /// </summary>
+    public class KickBot
+    {
+        private readonly IUnofficialKickApi kickApi = new KickUnofficialApi();
+        private readonly IKickClient client = new KickClient();
+        private readonly TextToSpeech text_to_speech;
+        private readonly Settings settings;
         private ChannelResponse? channelInfo;
 
-        public KickBot(TextToSpeech text_to_speech)
+        public KickBot(TextToSpeech text_to_speech, Settings settings)
         {
             this.text_to_speech = text_to_speech;
-            this.botSettingManager = Application.Current.Properties["settings_manager"] as SettingsManager;
+            this.settings = settings;
+            client.OnMessage += Client_OnMessageReceived;
+            client.OnConnected += Client_OnConnected;
         }
 
         public async Task Connect()
         {
-
-
-            Debug.Print(this.botSettingManager.settings.kickChannelUserName);
-
             try
             {
-                channelInfo = await this.kickApi.Channels.GetChannelInfoAsync(this.botSettingManager.settings.kickChannelUserName);
+                channelInfo = await kickApi.Channels.GetChannelInfoAsync(settings.kickChannelUserName);
+                if (channelInfo?.Chatroom == null) return;
+
+                var authSettings = new AuthenticationSettings(settings.kickChannelUserName, settings.KickPassword)
+                {
+                    TwoFactorAuthCode = settings.Kick2FAToken
+                };
+
+                await kickApi.AuthenticateAsync(authSettings);
+                await client.ListenToChatRoomAsync(channelInfo.Chatroom.Id);
+                await client.ConnectAsync();
             }
-            catch
+            catch (Exception ex)
             {
-                Debug.Print("Exception Thrown");
-                return;
+                Debug.WriteLine(ex);
             }
-
-            client.OnMessage += Client_OnMessageReceived;
-            client.OnConnected += Client_OnConnected;
-
-            var authSettings = new AuthenticationSettings(botSettingManager.settings.kickChannelUserName, botSettingManager.settings.KickPassword)
-            {
-                TwoFactorAuthCode = botSettingManager.settings.Kick2FAToken
-            };
-
-            await kickApi.AuthenticateAsync(authSettings);
-
-            await client.ListenToChatRoomAsync(channelInfo.Chatroom.Id);
-
-            await client.ConnectAsync();
-
         }
 
-        public async void SendMessage(string channelid, string message) {
-
+        public async void SendMessage(string channelid, string message)
+        {
             try
             {
-                var id = int.Parse(channelid);
-                await kickApi.Messages.SendMessageAsync(id, message);
-
+                await kickApi.Messages.SendMessageAsync(int.Parse(channelid), message);
             }
-            catch {
-                return;
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
             }
-
         }
 
-
-        private void Client_OnMessageReceived(object sender, ChatMessageEventArgs e)
+        private void Client_OnMessageReceived(object? sender, ChatMessageEventArgs e)
         {
-
-            ChatData chat_data = new ChatData(e, settingsManager:this.botSettingManager);
-
-            Debug.WriteLine("Client_OnMessageReceived");
-
-            //text_to_speech.ProcessChatMessage(chat_data);
-            text_to_speech.messageBuffer.Enqueue(chat_data);
-
+            text_to_speech.Receive(new ChatData(e, settings));
         }
 
-        private void Client_OnConnected(object sender, EventArgs e) 
+        private void Client_OnConnected(object? sender, EventArgs e)
         {
-
-            //((FrontPage)Application.Current.Properties["frontPage"]).connectButtonKick.Content = "Disconnect";
-            Debug.WriteLine("Kick Connected");
-            if (channelInfo != null) {
-                SendMessage(channelInfo.Chatroom.Id.ToString(), "TTS Connected.");
-                    }
-            
+            if (channelInfo?.Chatroom != null) SendMessage(channelInfo.Chatroom.Id.ToString(), "TTS Connected.");
         }
-
-
-
     }
-
 }

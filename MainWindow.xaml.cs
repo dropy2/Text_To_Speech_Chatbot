@@ -1,27 +1,13 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+using DesktopWPFAppLowLevelKeyboardHook;
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
-using WpfApp1.Pages;
 using TTSBot;
-using System.Diagnostics;
-
-using System; // EventArgs
-using System.ComponentModel; // CancelEventArgs
-using System.Windows; // window
-
-using DesktopWPFAppLowLevelKeyboardHook;
-using System.Security.Cryptography.X509Certificates;
+using WpfApp1.Pages;
 
 namespace WpfApp1
 {
@@ -30,150 +16,83 @@ namespace WpfApp1
     /// </summary>
     public partial class MainWindow : Window
     {
+        private readonly SettingsManager settings_manager = new();
+        private readonly TextToSpeech tts;
+        private readonly LowLevelKeyboardListener _listener = new();
 
-        public FrontPage frontPage;
-        public CommandsPage commandsPage;
-        public SettingsPage settingsPage;
-        public AboutPage aboutPage;
+        private readonly FrontPage frontPage;
 
-        private LowLevelKeyboardListener _listener;
-
-        private bool paused = false;
-
-        private SettingsManager settings_manager;
-
-        public TextToSpeech tts;
-
+        // Created when they are first opened.
+        private CommandsPage? commandsPage;
+        private SettingsPage? settingsPage;
+        private AboutPage? aboutPage;
 
         public MainWindow()
         {
-            Console.WriteLine("Hello");
-
-            this.settings_manager = new SettingsManager();
-            Application.Current.Properties["settings_manager"] = settings_manager;
-
-            tts = new TextToSpeech();
-            Application.Current.Properties["tts"] = tts;
-
-            CommandsManager commands = new CommandsManager(tts);
-            Application.Current.Properties["commands"] = commands;
+            tts = new TextToSpeech(settings_manager);
+            tts.CloseRequested += () => Dispatcher.BeginInvoke(Close);
 
             InitializeComponent();
 
-            frontPage = new FrontPage(settings_manager);
-            Application.Current.Properties["frontPage"] = frontPage;
-
-            commandsPage = new CommandsPage();
-            settingsPage = new SettingsPage(settings_manager);
-            aboutPage = new AboutPage();
-
+            frontPage = new FrontPage(settings_manager, tts.twitch_bot);
             MainFrame.Content = frontPage;
-
         }
-
-        
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
         {
-            Debug.WriteLine("Window Loaded Called");
-
-            _listener = new LowLevelKeyboardListener();
             _listener.OnKeyDown += _listener_OnKeyDown;
             _listener.OnKeyUp += _listener_OnKeyUp;
             _listener.HookKeyboard();
         }
 
-        void _listener_OnKeyUp(object sender, KeyPressedArgs e)
+        // Every key press in Windows waits for these two methods, so they only hand over the work.
+
+        private void _listener_OnKeyUp(object? sender, KeyPressedArgs e)
         {
+            Settings settings = settings_manager.settings;
 
-            if (e.KeyPressed == (Key)this.settings_manager.settings.skipKey)
-            {
-                    frontPage.skipIndicator.Fill = new SolidColorBrush(Colors.LightGreen);
-
-            }
-            if (e.KeyPressed == (Key)settings_manager.settings.skipAllKey)
-            {
-                    frontPage.skipAllIndicator.Fill = new SolidColorBrush(Colors.LightGreen);
-
-            }
-
-
+            if (e.KeyPressed == (Key)settings.skipKey) OnHotkey(() => frontPage.skipIndicator.Fill = Brushes.LightGreen);
+            if (e.KeyPressed == (Key)settings.skipAllKey) OnHotkey(() => frontPage.skipAllIndicator.Fill = Brushes.LightGreen);
         }
 
-        void _listener_OnKeyDown(object sender, KeyPressedArgs e)
+        private void _listener_OnKeyDown(object? sender, KeyPressedArgs e)
         {
+            Settings settings = settings_manager.settings;
 
-            if (e.KeyPressed == (Key)settings_manager.settings.pauseKey)
+            if (e.KeyPressed == (Key)settings.pauseKey)
             {
-
-
-                if (tts.synth.State == System.Speech.Synthesis.SynthesizerState.Paused)
+                OnHotkey(() =>
                 {
-                    try
-                    {
-
-                        tts.synth.Resume();
-                        frontPage.pauseIndicator.Fill = new SolidColorBrush(Colors.LightGreen);
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine(ex.ToString());
-                    }
-                }
-                else
-                {
-                    if (tts.synth.State == System.Speech.Synthesis.SynthesizerState.Speaking)
-                    try
-                    {
-                        tts.synth.Pause();
-                        frontPage.pauseIndicator.Fill = new SolidColorBrush(Colors.Red);
-                    }
-                    catch (Exception ex)
-                    {
-                        Debug.WriteLine(ex.ToString());
-                    }
-                }
-
-
+                    bool? paused = tts.TogglePause();
+                    if (paused != null) frontPage.pauseIndicator.Fill = paused.Value ? Brushes.Red : Brushes.LightGreen;
+                });
             }
-            if (e.KeyPressed == (Key)settings_manager.settings.skipKey)
+            if (e.KeyPressed == (Key)settings.skipKey)
             {
-                try
+                OnHotkey(() =>
                 {
-                    tts.synth.SpeakAsyncCancelAll();
-                    frontPage.skipIndicator.Fill = new SolidColorBrush(Colors.Red);
-
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine(ex.ToString());
-                    // Potentially thrown if there is nothing to dequeue.
-                }
-
-
+                    frontPage.skipIndicator.Fill = Brushes.Red;
+                    tts.Skip();
+                });
             }
-            if (e.KeyPressed == (Key)settings_manager.settings.skipAllKey)
+            if (e.KeyPressed == (Key)settings.skipAllKey)
             {
-                // add skip all messages logic
-                //
-                try
+                OnHotkey(() =>
                 {
-                    tts.messageBuffer.Clear();
-                    tts.synth.SpeakAsyncCancelAll();
-                    frontPage.skipAllIndicator.Fill = new SolidColorBrush(Colors.Red);
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine(ex.ToString());
-                    // Potentially thrown if there is nothing to dequeue.
-                }
-
+                    frontPage.skipAllIndicator.Fill = Brushes.Red;
+                    tts.SkipAll();
+                });
             }
+        }
+
+        private void OnHotkey(Action action)
+        {
+            Dispatcher.BeginInvoke(() => Try(action));
         }
 
         private void MouseDownOnCommandsText(object sender, MouseButtonEventArgs e)
         {
-            MainFrame.Content = commandsPage;
+            MainFrame.Content = commandsPage ??= new CommandsPage(tts.commands);
         }
 
         private void MouseDownOnTextToSpeechText(object sender, MouseButtonEventArgs e)
@@ -183,58 +102,32 @@ namespace WpfApp1
 
         private void MouseDownOnSettingsText(object sender, MouseButtonEventArgs e)
         {
-            MainFrame.Content = settingsPage;
-
+            MainFrame.Content = settingsPage ??= new SettingsPage(settings_manager);
         }
 
         private void MouseDownOnAboutText(object sender, MouseButtonEventArgs e)
         {
-            MainFrame.Content = aboutPage;
+            MainFrame.Content = aboutPage ??= new AboutPage();
         }
 
-        void Window_Closing(object sender, CancelEventArgs e)
+        private void Window_Closing(object sender, CancelEventArgs e)
         {
-            // cleanup thread
-            try
-            {
-
-                if (settings_manager.settings.settingDictionary["displayDisconnectionMessage"])
-                {
-                    ((TextToSpeech)Application.Current.Properties["tts"]).twitch_bot.client.SendMessage(settings_manager.settings.defaultJoinChannel, "Closing TTS TwitchBot.");
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine(ex.ToString());
-            }
-            try
-            {
-                _listener.UnHookKeyboard();
-            }
-            catch (Exception ex)
-            { 
-            Debug.WriteLine(ex.ToString()); 
-            }
-            try
-            {
-                ((TextToSpeech)Application.Current.Properties["tts"]).cts.Cancel();
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine(ex.ToString());
-            }
-            try
-            {
-                ((TextToSpeech)Application.Current.Properties["tts"]).synth.Dispose();
-
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine(ex.ToString());
-            }
+            Try(_listener.UnHookKeyboard);
+            Try(() => tts.twitch_bot.Disconnect("Closing TTS TwitchBot."));
+            Try(tts.Shutdown);
         }
 
-
+        private static void Try(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex);
+            }
+        }
 
         private void Menu_MouseEnter(object sender, MouseEventArgs e)
         {
@@ -247,56 +140,9 @@ namespace WpfApp1
         }
     }
 
-    class MyCheckBox : CheckBox { 
-        public string name;
-
-        public MyCheckBox()
-        {
-            name = "";
-        }
-
-    }
-
-    class MyTextBox : TextBox
+    // A check box that remembers which setting it belongs to.
+    class MyCheckBox : CheckBox
     {
-
-        public string name;
-
-        public MyTextBox()
-        {
-            name = "";
-        }
-
+        public string name = "";
     }
-
-    class MyLabel : Label
-    {
-
-        public string name;
-
-        public MyLabel()
-        {
-            name = "";
-        }
-
-
-    }
-
-    class MyComboBox : ComboBox
-    {
-
-        public string name;
-
-        public MyComboBox()
-        {
-
-            name = "";
-        }
-
-
-
-    }   
-
-
-
 }

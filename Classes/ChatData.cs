@@ -1,114 +1,65 @@
-﻿using KickLib.Client.Models.Args;
+using KickLib.Client.Models.Args;
 using KickLib.Client.Models.Events.Chatroom;
 using System;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using TTSBot;
-using TwitchLib.Api.Core.Models.Undocumented.Comments;
 using TwitchLib.Client.Events;
 using TwitchLib.Client.Models;
 
 namespace TTSBot;
+
+/// <summary>A chat message in the same form for every platform.</summary>
 public class ChatData
+{
+    public const string Twitch = "TWITCH";
+    public const string Kick = "KICK";
+
+    public string user_name { get; }
+    public string message { get; }
+    public string channel { get; }
+    public string origin { get; }
+    public bool is_subscriber { get; }
+    public Commands.UserLevel user_level { get; }
+
+    public ChatData(OnMessageReceivedArgs e, Settings settings)
     {
-    public string user_name {  get; set; }  
-    public string message { get; set; }
-    public string channel { get; set; }
-    public string origin { get; set; }
-    public bool is_subscriber { get; set; }
-    public Commands.UserLevel user_level { get; set; }
+        ChatMessage chatMessage = e.ChatMessage;
 
-    public ChatData(OnMessageReceivedArgs e, SettingsManager settingsManager = null)
-    {
-        // twitch data process to generic chat message type
-        this.user_name = e.ChatMessage.Username;
-        this.channel = e.ChatMessage.Channel;
-        this.message = e.ChatMessage.Message;
-        this.origin = "TWITCH";
-        this.is_subscriber = e.ChatMessage.IsSubscriber;
-        this.user_level = Commands.UserLevel.USER;
+        user_name = chatMessage.Username;
+        channel = chatMessage.Channel;
+        message = chatMessage.Message ?? "";
+        origin = Twitch;
+        is_subscriber = chatMessage.IsSubscriber;
 
-        if (e.ChatMessage.IsVip)
-        {
-            this.user_level = Commands.UserLevel.VIP;
-        }
-
-        if (e.ChatMessage.IsModerator)
-        {
-            this.user_level = Commands.UserLevel.MOD;
-        }
-
-        if (e.ChatMessage.IsBroadcaster)
-        {
-            this.user_level = Commands.UserLevel.STREAMER;
-        }
-
-        if (settingsManager != null)
-        {
-
-            if (e.ChatMessage.Username.ToLower() == settingsManager.settings.twitchAdminUserName)
-            {
-                this.user_level = Commands.UserLevel.ADMIN;
-            }
-
-        }
-
+        user_level =
+            IsSameName(user_name, settings.twitchAdminUserName) ? Commands.UserLevel.ADMIN
+            : chatMessage.IsBroadcaster ? Commands.UserLevel.STREAMER
+            : chatMessage.IsModerator ? Commands.UserLevel.MOD
+            : chatMessage.IsVip ? Commands.UserLevel.VIP
+            : Commands.UserLevel.USER;
     }
 
-    public ChatData(ChatMessageEventArgs e, SettingsManager settingsManager = null)
+    public ChatData(ChatMessageEventArgs e, Settings settings)
     {
-        // kick data process to generic chat message type
-        this.user_name = e.Data.Sender.Username;
-        this.channel = e.Data.ChatroomId.ToString();
-        this.message = e.Data.Content;
-        this.origin = "KICK";
-        // need to look at badges for this
-        this.is_subscriber = false;
-        // need to look at badges for this
-        this.user_level = Commands.UserLevel.USER;
-        ICollection<Badge> badges = e.Data.Sender.Identity.Badges;
-        foreach (Badge badge in badges) { 
+        user_name = e.Data.Sender.Username;
+        channel = e.Data.ChatroomId.ToString();
+        message = e.Data.Content ?? "";
+        origin = Kick;
 
- 
-        if (badge.Type == BadgeType.Subscriber)
-            {
-                this.is_subscriber = true;
-            }
-
-
-        if (badge.Type == BadgeType.Vip)
-            {
-                if (this.user_level < Commands.UserLevel.VIP)
-                {
-                    this.user_level = Commands.UserLevel.VIP;
-                }
-            }
-        if (badge.Type == BadgeType.Moderator)
-            {
-                if (this.user_level < Commands.UserLevel.MOD)
-                {
-                    this.user_level = Commands.UserLevel.MOD;
-                }
-            }
-
-        if (badge.Type == BadgeType.Broadcaster)
-            {
-                this.user_level = Commands.UserLevel.STREAMER;
-            }
-
-        }
-        if (settingsManager != null)
+        foreach (Badge badge in e.Data.Sender.Identity?.Badges ?? (ICollection<Badge>)Array.Empty<Badge>())
         {
-            if (user_name.ToLower() == settingsManager.settings.kickChannelAdminUserName.ToLower())
-            {
-                this.user_level = Commands.UserLevel.ADMIN;
-            }
+            if (badge.Type == BadgeType.Subscriber) is_subscriber = true;
+
+            Commands.UserLevel badgeLevel =
+                badge.Type == BadgeType.Broadcaster ? Commands.UserLevel.STREAMER
+                : badge.Type == BadgeType.Moderator ? Commands.UserLevel.MOD
+                : badge.Type == BadgeType.Vip ? Commands.UserLevel.VIP
+                : Commands.UserLevel.USER;
+
+            if (badgeLevel > user_level) user_level = badgeLevel;
         }
 
+        if (IsSameName(user_name, settings.kickChannelAdminUserName)) user_level = Commands.UserLevel.ADMIN;
     }
 
-
-    }
-
+    private static bool IsSameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+}

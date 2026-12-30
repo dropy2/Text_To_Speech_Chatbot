@@ -19,7 +19,6 @@ SOFTWARE.
 
 
 using System;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Input;
 
@@ -45,15 +44,16 @@ namespace DesktopWPFAppLowLevelKeyboardHook
         private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        private static extern IntPtr GetModuleHandle(string lpModuleName);
+        private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
         public delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
-        public event EventHandler<KeyPressedArgs> OnKeyDown;
-        public event EventHandler<KeyPressedArgs> OnKeyUp;
+        public event EventHandler<KeyPressedArgs>? OnKeyDown;
+        public event EventHandler<KeyPressedArgs>? OnKeyUp;
 
-        private LowLevelKeyboardProc _proc;
+        private readonly LowLevelKeyboardProc _proc;
         private IntPtr _hookID = IntPtr.Zero;
+        private int _heldKey;
 
         public LowLevelKeyboardListener()
         {
@@ -72,29 +72,32 @@ namespace DesktopWPFAppLowLevelKeyboardHook
 
         private IntPtr SetHook(LowLevelKeyboardProc proc)
         {
-            using (Process curProcess = Process.GetCurrentProcess())
-            using (ProcessModule curModule = curProcess.MainModule)
-            {
-                return SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(curModule.ModuleName), 0);
-            }
+            // null is the module of the program itself
+            return SetWindowsHookEx(WH_KEYBOARD_LL, proc, GetModuleHandle(null), 0);
         }
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN)
+            if (nCode >= 0)
             {
+                int message = (int)wParam;
                 int vkCode = Marshal.ReadInt32(lParam);
 
-                if (OnKeyDown != null) { OnKeyDown(this, new KeyPressedArgs(KeyInterop.KeyFromVirtualKey(vkCode))); }
+                if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)
+                {
+                    // Windows repeats this message while a key is held down. Only report the first one.
+                    if (vkCode != _heldKey)
+                    {
+                        _heldKey = vkCode;
+                        OnKeyDown?.Invoke(this, new KeyPressedArgs(KeyInterop.KeyFromVirtualKey(vkCode)));
+                    }
+                }
+                else if (message == WM_KEYUP || message == WM_SYSKEYUP)
+                {
+                    if (vkCode == _heldKey) _heldKey = 0;
+                    OnKeyUp?.Invoke(this, new KeyPressedArgs(KeyInterop.KeyFromVirtualKey(vkCode)));
+                }
             }
-
-            if (nCode >= 0 && wParam == (IntPtr)WM_KEYUP || wParam == (IntPtr)WM_SYSKEYUP)
-            {
-                int vkCode = Marshal.ReadInt32(lParam);
-
-                if (OnKeyDown != null) { OnKeyUp(this, new KeyPressedArgs(KeyInterop.KeyFromVirtualKey(vkCode))); }
-            }
-
 
             return CallNextHookEx(_hookID, nCode, wParam, lParam);
         }

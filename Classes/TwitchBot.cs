@@ -1,122 +1,133 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Windows;
+using System.Threading;
+using System.Threading.Tasks;
 using TwitchLib.Client;
-using TwitchLib.Client.Enums;
 using TwitchLib.Client.Events;
-using TwitchLib.Client.Extensions;
 using TwitchLib.Client.Models;
 using TwitchLib.Communication.Clients;
 using TwitchLib.Communication.Models;
 
-
 namespace TTSBot
 {
-    
+    /// <summary>The connection to Twitch chat.</summary>
     public class TwitchBot
     {
+        private const int maxMessageLength = 500; // Twitch does not accept anything longer.
 
-        public TwitchLib.Client.TwitchClient client;
-        private SettingsManager? botSettingManager;
-        // Buffer containing all messages to be processed externally.
-        private TextToSpeech text_to_speech;
+        private readonly TextToSpeech text_to_speech;
+        private readonly Settings settings;
 
-        private ConnectionCredentials credentials;
+        // Both exist only while connected (or while connecting).
+        private WebSocketClient? socket;
+        private TwitchClient? client;
 
-        public TwitchBot(TextToSpeech textToSpeech)
+        public TwitchBot(TextToSpeech textToSpeech, Settings settings)
         {
-
-            this.text_to_speech = textToSpeech;
-            this.botSettingManager = Application.Current.Properties["settings_manager"] as SettingsManager;
-                        
-            credentials = new ConnectionCredentials(botSettingManager.settings.botName, botSettingManager.settings.BotOAuthKey);
-            var clientOptions = new ClientOptions
-            {
-                MessagesAllowedInPeriod = 750,
-                ThrottlingPeriod = TimeSpan.FromSeconds(30)
-            };
-            WebSocketClient customClient = new WebSocketClient(clientOptions);
-            client = new TwitchLib.Client.TwitchClient(customClient);
-            
-
+            text_to_speech = textToSpeech;
+            this.settings = settings;
         }
 
+        public bool IsConnected => client?.IsConnected ?? false;
+
+        /// <summary>Connects with the current settings. This can take a while, so do not call it on the UI thread.</summary>
         public bool Connect()
         {
+            Release();
 
-            var clientOptions = new ClientOptions
-            {
-                MessagesAllowedInPeriod = 750,
-                ThrottlingPeriod = TimeSpan.FromSeconds(30)
-            };
-            WebSocketClient customClient = new WebSocketClient(clientOptions);
-            client = new TwitchLib.Client.TwitchClient(customClient);
-
-
-            client.Initialize(credentials, botSettingManager.settings.defaultJoinChannel);
-
-            client.OnLog += Client_OnLog;
-            client.OnJoinedChannel += Client_OnJoinedChannel;
-            client.OnMessageReceived += Client_OnMessageReceived;
-            client.OnConnected += Client_OnConnected;
-
-            return client.Connect();
-
-        }
-
-        private void Client_OnLog(object sender, OnLogArgs e)
-        {
-            Console.WriteLine($"{e.DateTime.ToString()}: {e.BotUsername} - {e.Data}");
-        }
-
-        private void Client_OnConnected(object sender, OnConnectedArgs e)
-        {
-            Console.WriteLine($"Connected to {e.AutoJoinChannel}");
-        }
-
-        private void Client_OnJoinedChannel(object sender, OnJoinedChannelArgs e)
-        {
             try
             {
-                if (botSettingManager.settings.settingDictionary["displayConnectionMessage"])
+                socket = new WebSocketClient(new ClientOptions
                 {
-                    client.SendMessage(e.Channel, String.Format("{0}'s TTSBot Has Connected to This Channel!", (char.ToUpper(botSettingManager.settings.twitchAdminUserName[0]) + botSettingManager.settings.twitchAdminUserName.Substring(1))));
-                }
+                    MessagesAllowedInPeriod = 750,
+                    ThrottlingPeriod = TimeSpan.FromSeconds(30)
+                });
+
+                client = new TwitchClient(socket);
+                client.Initialize(new ConnectionCredentials(settings.botName, settings.BotOAuthKey), ChannelName);
+                client.OnJoinedChannel += Client_OnJoinedChannel;
+                client.OnMessageReceived += Client_OnMessageReceived;
+
+                if (client.Connect()) return true;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // for example no internet connection, or an empty bot name in the settings
+                Debug.WriteLine(ex);
+            }
+
+            Release();
+            return false;
         }
 
-        private void Client_OnMessageReceived(object sender, OnMessageReceivedArgs e)
+        /// <summary>Says goodbye in the chat, if that is enabled, and disconnects.</summary>
+        public void Disconnect(string farewell)
         {
+            if (IsConnected && settings.settingDictionary["displayDisconnectionMessage"])
+            {
+                SendMessage(ChannelName, farewell);
+                // Closing throws away what has not been sent yet, so give the message a moment to leave.
+                for (int i = 0; i < 20 && socket?.SendQueueLength > 0; i++) Thread.Sleep(50);
+                Thread.Sleep(100);
+            }
 
-            ChatData chat_message = new ChatData(e, settingsManager:botSettingManager);
-
-            Debug.WriteLine("Twitch Client_OnMessageReceived");
-
-            //text_to_speech.ProcessChatMessage(chat_message);
-
-            text_to_speech.messageBuffer.Enqueue(chat_message);
-
+            Release();
         }
 
-
-        private void Client_OnWhisperReceived(object sender, OnWhisperReceivedArgs e)
+        public void SendMessage(string channel, string message)
         {
-            if (e.WhisperMessage.Username == "my_friend")
-                client.SendWhisper(e.WhisperMessage.Username, "Hey! Whispers are so cool!!");
+            if (message.Length > maxMessageLength) message = message.Substring(0, maxMessageLength);
+
+            try
+            {
+                client?.SendMessage(channel, message);
+            }
+            catch (Exception ex)
+            {
+                // for example when the channel has not been joined yet
+                Debug.WriteLine(ex);
+            }
         }
 
-        private void Client_OnNewSubscriber(object sender, OnNewSubscriberArgs e)
+        // Twitch channel names are lower case, and the library does not find the channel otherwise.
+        private string ChannelName => settings.defaultJoinChannel.Trim().TrimStart('#').ToLowerInvariant();
+
+        /// <summary>
+        /// Closes the connection for good. Without this the library keeps checking the state of the old
+        /// connection five times per second for as long as the program runs.
+        /// </summary>
+        private void Release()
         {
-            if (e.Subscriber.SubscriptionPlan == SubscriptionPlan.Prime)
-                client.SendMessage(e.Channel, $"Welcome {e.Subscriber.DisplayName} to the substers! You just earned 500 points! So kind of you to use your Twitch Prime on this channel!");
-            else
-                client.SendMessage(e.Channel, $"Welcome {e.Subscriber.DisplayName} to the substers! You just earned 500 points!");
+            if (client != null)
+            {
+                client.OnJoinedChannel -= Client_OnJoinedChannel;
+                client.OnMessageReceived -= Client_OnMessageReceived;
+                client = null;
+            }
+
+            WebSocketClient? oldSocket = socket;
+            socket = null;
+            if (oldSocket == null) return;
+
+            // Takes at least half a second.
+            Task.Run(() =>
+            {
+                try { oldSocket.Dispose(); }
+                catch (Exception ex) { Debug.WriteLine(ex); }
+            });
         }
 
+        private void Client_OnJoinedChannel(object? sender, OnJoinedChannelArgs e)
+        {
+            if (!settings.settingDictionary["displayConnectionMessage"]) return;
 
+            string name = settings.twitchAdminUserName.Length > 0 ? settings.twitchAdminUserName : e.Channel;
+            SendMessage(e.Channel, $"{char.ToUpper(name[0])}{name.Substring(1)}'s TTSBot Has Connected to This Channel!");
+        }
+
+        private void Client_OnMessageReceived(object? sender, OnMessageReceivedArgs e)
+        {
+            text_to_speech.Receive(new ChatData(e, settings));
+        }
     }
-
 }
-

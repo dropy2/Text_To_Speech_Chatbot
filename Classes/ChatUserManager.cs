@@ -1,138 +1,45 @@
-
-using System.Collections;
-using System.Text.Json;
-using System.IO;
 using System.Collections.Generic;
-using System;
+using System.Linq;
 
 namespace TTSBot;
+
+/// <summary>
+/// Remembers the alias, voice and ignored state of chat users.
+/// The same name on two platforms counts as two users.
+/// </summary>
 public class ChatUserManager
 {
+    private readonly string dataPath = DataFile.PathOf("twitchUserData.json");
 
-    public List<ChatUser> users { get; set; } = new List<ChatUser>();
-
-    public string dataPath = Directory.GetCurrentDirectory() + "\\data\\twitchUserData.json";
+    private readonly Dictionary<(string name, string origin), ChatUser> users = new();
 
     public ChatUserManager()
     {
-
-        // attempt to load settings if fails use defaults and create file
-        if (!Load())
+        foreach (ChatUser? user in DataFile.Load<List<ChatUser?>>(dataPath) ?? new())
         {
-
-            Save();
-
+            if (user != null) users.TryAdd((user.name, user.origin), user);
         }
-        
     }
 
-    public bool AddUser(ChatUser user)
+    public IEnumerable<ChatUser> IgnoredUsers => users.Values.Where(user => user.ignored);
+
+    /// <summary>Returns the stored user, or null if nothing has been saved for them.</summary>
+    public ChatUser? Find(string name, string origin)
     {
-        try
+        return users.GetValueOrDefault((name.ToLowerInvariant(), origin));
+    }
+
+    /// <summary>Returns the stored user, and adds them first if they are new.</summary>
+    public ChatUser GetOrAdd(string name, string origin)
+    {
+        ChatUser? user = Find(name, origin);
+        if (user == null)
         {
-            user.name.ToLower();
-            users.Add(user);
+            user = new ChatUser(name, origin: origin);
+            users.Add((user.name, user.origin), user);
         }
-        catch { return false; }
-        return true;
+        return user;
     }
 
-    public bool RemoveUser(ChatUser user)
-    {
-
-        return users.Remove(user);
-
-    }
-
-    public 
-    ChatUser GetUser(ChatUser user)
-    {
-
-        return users.Find(x => (x.name.ToLower() == user.name.ToLower()) && (x.origin == user.origin));
-
-    }
-
-    public bool IsUserInList(ChatUser user)
-    {
-
-        if (users.Find(x => (x.name.ToLower() == user.name.ToLower()) && (x.origin == user.origin)) != null)
-        {
-            return true;
-        }
-        return false;
-    }
- 
-
-    public bool Load()
-    {
-        if (File.Exists(dataPath))
-        {
-
-            try
-            {
-                FileStream fs = new FileStream(dataPath, FileMode.Open, FileAccess.Read);
-                StreamReader sr = new StreamReader(fs);
-                sr.BaseStream.Seek(0, SeekOrigin.Begin);
-                string str = sr.ReadLine();
-                if (str != null)
-                {
-                    Console.WriteLine(str);
-                    List<ChatUser>? twitchUsers = JsonSerializer.Deserialize<List<ChatUser>>(str);
-                    this.users = twitchUsers;
-                }
-                sr.Close();
-                fs.Close();
-            }
-            catch
-            {
-                System.Console.WriteLine("A problem occurred while trying to load twitchUsers");
-                return false;
-            }
-        }
-
-        return true;
-
-    }
-
-    public bool Save()
-    {
-
-        try{
-            if (!File.Exists(dataPath)){
-            Directory.CreateDirectory(Path.GetDirectoryName(dataPath));
-            }
-        }
-        catch{
-
-            System.Console.WriteLine("A problem occurred while trying to create the dataPath Directory.");
-        }
-        try{
-        FileStream fs = new FileStream(dataPath, FileMode.Create, FileAccess.Write);
-        StreamWriter sw = new StreamWriter(fs);
-        string userJson = JsonSerializer.Serialize(users);
-        sw.WriteLine(userJson);
-        sw.Flush();
-        sw.Close();
-        fs.Close();
-        }
-        catch{
-            System.Console.WriteLine("A problem occurred while trying to save twitchUsers.");
-            return false;
-        }
-        return true;
-    }
-
-    public override string ToString()
-    {
-        string output = "";
-        foreach (ChatUser user in users)
-        {
-
-            output += user.ToString() + "\n";
-        }
-
-        return output;
-    }
-
-
+    public bool Save() => DataFile.Save(dataPath, users.Values);
 }

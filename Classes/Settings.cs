@@ -1,12 +1,10 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Windows.Input;
-using System.Security.Cryptography;
-using PusherClient;
 using Newtonsoft.Json;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Windows.Input;
 
 namespace TTSBot;
 
@@ -53,31 +51,33 @@ public class Settings
         public int skipKey = ((int)Key.Multiply);
         public int skipAllKey = ((int)Key.Divide);
 
-    [JsonIgnore] public string KickPassword { get { return Decrypt(kickPassword, passphrase); } set { kickPassword = Encrypt(value, passphrase); } }
-    [JsonIgnore] public string Kick2FAToken { get { return Decrypt(kick2FAToken, passphrase); } set { kick2FAToken = Encrypt(value, passphrase); } }
-    [JsonIgnore] public string BotOAuthKey { get { return Decrypt(botOAuthKey, passphrase); } set { botOAuthKey = Encrypt(value, passphrase); } }
+    [JsonIgnore] public string KickPassword { get { return Decrypt(kickPassword, passphrase) ?? ""; } set { kickPassword = Encrypt(value, passphrase); } }
+    [JsonIgnore] public string Kick2FAToken { get { return Decrypt(kick2FAToken, passphrase) ?? ""; } set { kick2FAToken = Encrypt(value, passphrase); } }
+    [JsonIgnore] public string BotOAuthKey { get { return Decrypt(botOAuthKey, passphrase) ?? oAuthKey; } set { botOAuthKey = Encrypt(value, passphrase); } }
 
-    public static string Encrypt(string plainText, string password = null)
+    private static string Encrypt(string plainText, string password)
     {
-        if (String.IsNullOrEmpty(plainText)) return "";
-        var data = Encoding.Default.GetBytes(plainText);
-        var pwd = !string.IsNullOrEmpty(password) ? Encoding.Default.GetBytes(password) : Array.Empty<byte>();
-        var cipher = ProtectedData.Protect(data, pwd, DataProtectionScope.CurrentUser);
+        if (string.IsNullOrEmpty(plainText)) return "";
+        byte[] cipher = ProtectedData.Protect(Encoding.UTF8.GetBytes(plainText), Encoding.UTF8.GetBytes(password), DataProtectionScope.CurrentUser);
         return Convert.ToBase64String(cipher);
     }
 
-    public static string Decrypt(string cipherText, string password = null)
+    /// <summary>
+    /// Returns null if the value cannot be decrypted. Windows only lets the user who saved it do that,
+    /// so it happens when the data folder is copied to another computer or user account.
+    /// </summary>
+    private static string? Decrypt(string cipherText, string password)
     {
-        if (String.IsNullOrEmpty(cipherText)) return "";
-        var cipher = Convert.FromBase64String(cipherText);
-        var pwd = !string.IsNullOrEmpty(password) ? Encoding.Default.GetBytes(password) : Array.Empty<byte>();
-        var data = ProtectedData.Unprotect(cipher, pwd, DataProtectionScope.CurrentUser);
-        return Encoding.Default.GetString(data);
-    }
-
-    public override string ToString()
+        if (string.IsNullOrEmpty(cipherText)) return "";
+        try
         {
-            return "Object Contains TTS TwitchBot Settings";
+            byte[] data = ProtectedData.Unprotect(Convert.FromBase64String(cipherText), Encoding.UTF8.GetBytes(password), DataProtectionScope.CurrentUser);
+            return Encoding.UTF8.GetString(data);
         }
-
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            Debug.WriteLine(ex);
+            return null;
+        }
     }
+}

@@ -43,6 +43,9 @@ public class Settings
 
     };
 
+        // The colour theme, a file name from the Themes folder.
+        public string theme = WpfApp1.Themes.Default;
+
         //Volume
         public int volume = 100;
 

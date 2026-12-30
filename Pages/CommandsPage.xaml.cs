@@ -28,7 +28,7 @@ namespace WpfApp1.Pages
 
             InitializeComponent();
 
-            int row = 0;
+            int row = 1; // row 0 holds the column titles
             foreach (Commands command in commands.All)
             {
                 AddRow(command, row++);
@@ -37,25 +37,27 @@ namespace WpfApp1.Pages
 
         private void AddRow(Commands command, int row)
         {
-            Label usageLabel = CreateLabel(UsageOf(command));
+            commandsTable.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            TextBox commandTextBox = new()
-            {
-                Text = command.ttsComparisonCommand,
-                Foreground = Brushes.Red
-            };
+            // A line above each row, and every other row slightly shaded.
+            Border background = new() { BorderThickness = new Thickness(0, 1, 0, 0) };
+            background.SetResourceReference(Border.BorderBrushProperty, "CardBorder");
+            if (row % 2 == 0) background.SetResourceReference(Border.BackgroundProperty, "RowAlt");
+            Grid.SetColumnSpan(background, 5);
+            AddCell(background, row, 0);
+
+            TextBlock usageText = CreateText(UsageOf(command), "Accent");
+            usageText.FontFamily = new FontFamily("Consolas, Courier New");
+
+            TextBox commandTextBox = new() { Text = command.ttsComparisonCommand };
             commandTextBox.TextChanged += (sender, e) =>
             {
                 command.ttsComparisonCommand = commandTextBox.Text;
-                usageLabel.Content = UsageOf(command);
+                usageText.Text = UsageOf(command);
                 commands.Save();
             };
 
-            ComboBox privilegeComboBox = new();
-            foreach (string privilegeName in privilegeNames)
-            {
-                privilegeComboBox.Items.Add(new TextBlock { Foreground = Brushes.Blue, Text = privilegeName });
-            }
+            ComboBox privilegeComboBox = new() { ItemsSource = privilegeNames };
             privilegeComboBox.SelectedIndex = (int)Commands.UserLevel.ADMIN - (int)command.privilageLevel;
             privilegeComboBox.SelectionChanged += (sender, e) =>
             {
@@ -74,25 +76,28 @@ namespace WpfApp1.Pages
                 commands.Save();
             };
 
-            AddCell(commandColumn, row, commandTextBox);
-            AddCell(usageColumn, row, usageLabel);
-            AddCell(descriptionColumn, row, CreateLabel(command.description));
-            AddCell(privilegeColumn, row, privilegeComboBox);
-            AddCell(enabledColumn, row, enabledCheckBox);
+            AddCell(commandTextBox, row, 0);
+            AddCell(usageText, row, 1);
+            AddCell(CreateText(command.description, "TextMuted"), row, 2);
+            AddCell(privilegeComboBox, row, 3);
+            AddCell(enabledCheckBox, row, 4);
         }
 
         private static string UsageOf(Commands command) => string.Format(command.usage, command.ttsComparisonCommand);
 
-        private static Label CreateLabel(string text)
+        private static TextBlock CreateText(string text, string colour)
         {
-            return new Label { Content = text, Foreground = Brushes.Blue, HorizontalAlignment = HorizontalAlignment.Center };
+            TextBlock textBlock = new() { Text = text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            textBlock.SetResourceReference(TextBlock.ForegroundProperty, colour);
+            return textBlock;
         }
 
-        private static void AddCell(Grid column, int row, UIElement element)
+        private void AddCell(FrameworkElement element, int row, int column)
         {
-            column.RowDefinitions.Add(new RowDefinition());
+            if (element is not Border) element.Margin = new Thickness(14, 8, 14, 8);
             Grid.SetRow(element, row);
-            column.Children.Add(element);
+            Grid.SetColumn(element, column);
+            commandsTable.Children.Add(element);
         }
     }
 }

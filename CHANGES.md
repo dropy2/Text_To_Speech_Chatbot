@@ -1,8 +1,89 @@
 # Changes in this version
 
+## New look and 6 switchable themes
+
+![The new look, Twitch Purple theme](new_gui.png)
+
+The whole interface has been redesigned. Every control and feature is still there and works the same way; only the look and the layout changed. Your saved settings carry over.
+
+### Themes
+
+Pick a theme under **Settings → Appearance → Theme**. The whole program switches instantly, and the choice is saved in `userSettings.json`, so it stays after a restart.
+
+| Theme | Look | Screenshot |
+|---|---|---|
+| **Twitch Purple** (default) | Twitch's purple menu bar, light pages, Dosis headings | [screenshots/theme-TwitchPurple.png](screenshots/theme-TwitchPurple.png) |
+| Midnight | Dark navy with a purple accent, close to the old colours | [screenshots/theme-Midnight.png](screenshots/theme-Midnight.png) |
+| Clean Light | Bright white and indigo, minimal | [screenshots/theme-CleanLight.png](screenshots/theme-CleanLight.png) |
+| Graphite | Calm dark grey with a teal accent | [screenshots/theme-Graphite.png](screenshots/theme-Graphite.png) |
+| Neon | Black with hot pink and cyan | [screenshots/theme-Neon.png](screenshots/theme-Neon.png) |
+| WW2 Field Manual | Olive drab, khaki paper, stencil headings and typewriter text | [screenshots/theme-WW2.png](screenshots/theme-WW2.png) |
+
+Each theme is one small file in the `Themes` folder with about 25 colours, two corner sizes and the fonts. `Themes/Styles.xaml` describes how every control looks using those colours, so a new theme only takes a new colour file plus one line in `Classes/Themes.cs`.
+
+### What changed on each page
+
+* **Menu bar:** It now has an app name and a speaker icon on the left and the menu on the right. The page you are on is highlighted, and the item under the mouse lights up. Before, there was only a red hover colour and nothing showed which page was open.
+* **Home:**
+  * The page has two cards. "Twitch chat" holds the connection and "Playback" holds pause, skip and volume.
+  * A status line with a coloured dot says "Not connected", "Connecting to …", "Connected to …" or "Could not connect. Check the internet connection and the Settings page." Before, a failed connect showed nothing.
+  * The Connect button turns red while connected, so it is clear it now disconnects. It is greyed out while busy.
+  * The pause, skip and skip all lights now show which hotkey each one uses.
+  * The volume slider shows the volume in percent.
+  * The unused debug text box was removed.
+* **Commands:**
+  * One table with a header row, a line between rows and every other row lightly shaded. Before, it was five separate columns.
+  * Usage is shown in a code font.
+  * Long descriptions wrap instead of being cut off.
+  * The table fits the window, so there is no sideways scrolling.
+* **Settings:**
+  * Grouped into cards: Twitch connection, Optional functions, Appearance, Speak messages from, and Hotkeys.
+  * Every field has its label on the left and a short hint where useful.
+  * The text next to a check box can now be clicked too.
+  * Hotkey boxes are read-only and say "Click a box and press the key you want to use". Pressed keys no longer end up as typed text.
+  * Keys pressed with Alt are now recorded as the actual key instead of "System".
+* **About:** The text sits in one card with the app name and the version as a title.
+* **Every page** scrolls when the window is small, and the window now has a minimum size (820 × 480) so the layout can't be squeezed into an unusable shape.
+* **All controls are drawn by the app itself.** Buttons, text boxes, check boxes, drop-down lists, the slider and the scroll bars all follow the theme, including in the dark themes, where the Windows default controls would show up as white boxes.
+
+### Bug fixed along the way
+
+* **The Dosis font in the menu was never used.** `Fonts/Dosis.ttf` was in the repository but not included in the program, so Windows silently showed another font. The project now includes everything in `Fonts`.
+
+### New files
+
+* `Themes/*.xaml`: the six themes and the shared control styles.
+* `Classes/Themes.cs`: the list of themes and the code that switches them.
+* `Fonts/DosisSemiBold.ttf`: a bold cut of the existing Dosis font for the Twitch Purple headings. WPF can't pick a weight from the original variable font, so the headings came out very thin.
+* `Fonts/BlackOpsOne.ttf`: the stencil font for the WW2 theme, under the SIL Open Font License (see `Fonts/BlackOpsOne-OFL.txt`). Its internal family name was changed to `BlackOpsOne` because WPF did not find it under the name with spaces.
+* `new_gui.png` and `screenshots/`: the pictures above.
+
+### Measured
+
+| | Before the new look | With the new look |
+|---|---|---|
+| Startup (folder build, under Wine) | about 1.9 s | about 1.9 s, no measurable change |
+| Memory after startup | 296 to 311 MB | 300 MB, no measurable change |
+| Program size | 157.8 MB | 158.2 MB (+0.4 MB, the two fonts) |
+| Build warnings | 0 | 0 |
+| Bug checks from below | 10 of 10 | 10 of 10 |
+
+Tested under Wine by clicking through the real app:
+* All 6 themes were opened on all 4 pages.
+* Switching theme from the drop-down list changes the whole window at once and is saved.
+* Unticking "Admin" saves `adminSpeaks: false`.
+* Pressing F9 in the pause box saves the new key and shows it on Home.
+* Connect with no internet shows the red "Could not connect" status.
+
+The screenshots were taken under Wine with stand-in fonts for Segoe UI and Courier New, so text looks slightly different on Windows.
+
+---
+
+## Earlier in this version: bug fixes and speed-ups
+
 This version fixes bugs, uses fewer resources and cleans up the code. It is still C# with WPF on .NET 8.
 
-**The user interface has not changed.** Every page (Home, Commands, Settings, About) was screenshotted in the old and the new version and compared pixel by pixel. There were 0 differing pixels on every page, both for the folder build and for the single `.exe` file.
+This first round left the user interface exactly as it was. Every page (Home, Commands, Settings, About) was screenshotted in the old and the new version and compared pixel by pixel. There were 0 differing pixels on every page, both for the folder build and for the single `.exe` file. The new look above came afterwards.
 
 The built-in Twitch key in `Settings.cs` is unchanged.
 

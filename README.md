@@ -4,7 +4,9 @@
 
  Version v1.1
 
-![Example12](https://github.com/XcomReborn/Text_To_Speech_Chatbot/assets/4015491/70d427ef-dfdb-42b1-9f03-036d562abe0a)
+![New GUI](new_gui.png)
+
+Six colour themes can be picked under Settings → Appearance. See [CHANGES.md](CHANGES.md) and the [screenshots](screenshots) folder.
 
 It may be ugly... but it works.
  
